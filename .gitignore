@@ -1,0 +1,19 @@
+# Browser profile / local runtime data
+.chrome-profile/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# PyInstaller / build artifacts
+build/
+dist/
+*.exe
+
+# IDE
+.idea/
+.vscode/
+
+# Environment / secrets
+.env
