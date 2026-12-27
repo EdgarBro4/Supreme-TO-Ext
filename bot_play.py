@@ -202,7 +202,7 @@ JS_STATE = r"""
   const rect = canvas ? (()=>{try{const r=canvas.getBoundingClientRect();return [r.left,r.top];}catch(e){return [0,0];}})() : [0,0];
   const uiReady = !!(window.__tankiUI?.installed && document.getElementById('tanki-ui-panel'));
   const pulse=uiReady && window.__tankiUI.assist?.(clusters,W,H,inBattle && !ended && Date.now()-mainFrame?.t<150);
-  return {W,H,cW,cH,rect,ended,inBattle,team,uiReady,pulse,clusters:clusters.map(c=>({x:c.sx,y:c.sy,w:c.sw,mwm:c.mwm,n:c.n,h:dominantHeading(c.heads),th:c.th,track:c.track,seen:c.seen,visible:c.sn>0,boxes:wireBoxes(c)}))};
+  return {W,H,cW,cH,rect,ended,inBattle,team,uiReady,pulse,turnMs:window.__tankiUI?.turnMs,clusters:clusters.map(c=>({x:c.sx,y:c.sy,w:c.sw,mwm:c.mwm,n:c.n,h:dominantHeading(c.heads),th:c.th,track:c.track,seen:c.seen,visible:c.sn>0,boxes:wireBoxes(c)}))};
 })()
 """
 
@@ -221,7 +221,7 @@ JS_TEAM = r"""
 })()
 """
 
-def assist_pulse(c, key):
+def assist_pulse(c, key, turn_ms=None):
     allowed = {'z': ('KeyZ',90,'z'), 'x': ('KeyX',88,'x'), 'space': ('Space',32,' ')}
     if key not in allowed:
         return
@@ -229,7 +229,8 @@ def assist_pulse(c, key):
     event = {'code':code, 'key':text, 'windowsVirtualKeyCode':vk}
     try:
         c.call('Input.dispatchKeyEvent', dict(event,type='keyDown'))
-        time.sleep(0.035)
+        duration = 35 if key == 'space' or not isinstance(turn_ms, (float, int)) else max(12, min(35, turn_ms))
+        time.sleep(duration / 1000)
     finally:
         c.call('Input.dispatchKeyEvent', dict(event,type='keyUp'))
 
@@ -840,7 +841,7 @@ def main():
                 # Optional session controls never enable the driving code.
                 ui_publish('auto', None, None, None, me, clusters, None, 'esp', False)
                 if st.get('pulse') and st.get('inBattle') and time.time()-now<0.12:
-                    assist_pulse(c, st['pulse'])
+                    assist_pulse(c, st['pulse'], st.get('turnMs'))
                 else:
                     time.sleep(0.03)
                 continue

@@ -3,13 +3,13 @@
  * Bridge with Python: window.__tankiUI.state <- bot writes tank positions & team tags.
  */
 (() => {
-  if (window.__tankiUI?.version===8 && document.getElementById('tanki-ui-panel')) return;
+  if (window.__tankiUI?.version===12 && document.getElementById('tanki-ui-panel')) return;
   window.__tankiUI?.dispose?.();
   document.getElementById('tanki-ui-root')?.remove();
   document.getElementById('tanki-ui-style')?.remove();
   const UI = window.__tankiUI = {
     installed: true,
-    version: 8,
+    version: 12,
     state: null,
     map: null,
     cmd: null,
@@ -18,9 +18,9 @@
 
   const SETTINGS_KEY = 'supremetanki-settings';
   const SETTINGS = { radar: true, wireframe: true, labels: true, ignoreTeammates: true,
-    visibility:true, crystal: true, gold: true, unknownDrop: true, size: 220, opacity: 100,
-    fov:40, distance:65 };
-  const limits = {size:[120,400], opacity:[20,100],fov:[5,150],distance:[5,150]};
+    visibility:true, crosshair:true, crystal: true, gold: true, unknownDrop: true, size: 220, opacity: 100,
+    fov:40, distance:65, railgun:false, cone:12 };
+  const limits = {size:[120,400], opacity:[20,100],fov:[5,150],distance:[5,150],cone:[1,60]};
   const dropsEnabled = () => SETTINGS.crystal || SETTINGS.gold || SETTINGS.unknownDrop;
   let revision = 0;
   let inBattle = false;
@@ -111,6 +111,7 @@
   root.id = 'tanki-ui-root';
   root.innerHTML = `
     <svg id="tanki-ui-wire" aria-hidden="true">
+      <path id="tu-rail-cone" stroke="#ffdc63" stroke-opacity=".85" fill="#ffcd41" fill-opacity=".075" stroke-width="1.2"/>
       <path id="tu-enemy-wire" stroke="#ff3838"/>
       <path id="tu-visible-wire" stroke="#38ff77"/>
       <path id="tu-ally-wire" stroke="#509aff"/>
@@ -118,6 +119,15 @@
       <path id="tu-target-wire" stroke="#ffe72c"/>
       <g id="tu-labels" text-anchor="middle" font-size="12" font-weight="700" stroke="#0b090c" stroke-width="3" paint-order="stroke"></g>
       <g id="tu-drops" stroke-width="2" stroke-linejoin="round"></g>
+    </svg>
+    <svg id="tu-crosshair" aria-hidden="true" width="100%" height="100%"
+      style="position:absolute;inset:0;display:none;pointer-events:none" fill="none" stroke-linecap="round">
+      <path id="tu-sight-shadow" stroke="#13090a" stroke-opacity=".7" stroke-width="3.5"/>
+      <path id="tu-sight-line" stroke="#ff5252" stroke-width="1.8"/>
+      <g id="tu-sight-ring" stroke="white" stroke-width="1.6" style="filter:drop-shadow(0 1px 1px black)">
+        <circle r="8"/><path d="M-13 0h5M8 0h5M0 -13v5M0 8v5"/>
+        <circle r="2" fill="#ff4545" stroke="none"/>
+      </g>
     </svg>
     <div id="tanki-ui-watermark">Supreme<small>TANKI</small></div>
     <div id="tanki-ui-panel">
@@ -129,6 +139,7 @@
         <button data-page="map" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><path d="M12 12l7-7"/><circle cx="8" cy="14" r="1"/></svg>Radar</button>
       </div>
       <div class="tu-page" id="tu-tanks" hidden>
+      <button class="tu-toggle" data-setting="crosshair"><span>BARREL SIGHT LINE</span><span class="tu-val"></span></button>
       <button class="tu-toggle" data-setting="wireframe"><span>3D WIREFRAME</span><span class="tu-val"></span></button>
       <button class="tu-toggle" data-setting="visibility"><span>VISIBILITY CHECK</span><span class="tu-val"></span></button>
       <button class="tu-toggle" data-setting="labels"><span>TANK ID &amp; DISTANCE</span><span class="tu-val"></span></button>
@@ -138,7 +149,9 @@
       <div class="tu-page" id="tu-aim">
         <button class="tu-toggle" data-setting="aim"><span>AUTO AIM</span><span class="tu-val"></span></button>
         <button class="tu-toggle" data-setting="trigger"><span>TRIGGER BOT</span><span class="tu-val"></span></button>
+        <button class="tu-toggle" data-setting="railgun"><span>RAILGUN MODE</span><span class="tu-val"></span></button>
         <label>FOV<input type="range" min="5" max="150" step="5" data-range="fov"><output></output></label>
+        <label hidden>Cone<input type="range" min="1" max="60" step="1" data-range="cone"><output></output></label>
         <label>Distance<input type="range" min="5" max="150" step="5" data-range="distance"><output></output></label>
         <div class="tu-note" id="tu-aim-status">Off</div>
         <div class="tu-note">Z/X turn the turret. Space fires. F8 disables both.</div>
@@ -207,6 +220,53 @@
 
   // --- settings toggles ---
   let _radarShown = null;
+  function updateCrosshair(clusters,active,H){
+    const mark=$('tu-crosshair');
+    const me=clusters[0],gun=me?.turret;
+    const hide=()=>{mark.style.display='none';};
+    if(!SETTINGS.crosshair || !active || !me?.hasHull || !me.sn || me.sy<H*.55 ||
+       !gun?.matrix || !gun.axis || !gun.bounds) return hide();
+    const rect=window.__tankFilter?.canvas?.getBoundingClientRect();
+    if(!rect?.width || !rect.height) return hide();
+    // Local +Y follows the rendered turret, including its pitch on slopes.
+    const {min,max}=gun.bounds;
+    const z=(min[2]+max[2])/2;
+    const point=y=>projectFloor(gun.matrix,[0,y,z],rect);
+    const start=point(max[1]);
+    if(!start) return hide();
+    let range=SETTINGS.distance*100, best=Infinity;
+    for(const t of clusters.slice(1)){
+      if(!t.seen || !t.hasHull || !t.sn || t.th==='ally') continue;
+      const delta=t.origin.map((v,i)=>v-gun.mwm[i]);
+      const along=delta.reduce((sum,v,i)=>sum+v*gun.axis[i],0);
+      if(along<=max[1] || along>SETTINGS.distance*100) continue;
+      const miss=Math.hypot(...delta.map((v,i)=>v-along*gun.axis[i]));
+      if(miss>300+along*.12) continue;
+      const score=t.track!=null && t.track===lock ? -1 : miss/along;
+      if(score<best){range=along;best=score;}
+    }
+    // Clip the projected ray to the viewport when the turret turns sideways.
+    let end=point(range);
+    if(!end){
+      let lo=max[1],hi=range;
+      for(let i=0;i<12;i++){
+        const mid=(lo+hi)/2;
+        if(point(mid)) lo=mid; else hi=mid;
+      }
+      end=point(lo);
+    }
+    if(!end || ![...start,...end].every(Number.isFinite)) return hide();
+    const dx=end[0]-start[0],dy=end[1]-start[1];
+    const scale=Math.min(1,dx>0?(innerWidth-15-start[0])/dx:dx<0?(15-start[0])/dx:1,
+      dy>0?(innerHeight-15-start[1])/dy:dy<0?(15-start[1])/dy:1);
+    if(scale<=0 || Math.hypot(dx,dy)*scale<3) return hide();
+    const x=start[0]+dx*scale,y=start[1]+dy*scale;
+    const path=`M${start}L${x},${y}`;
+    $('tu-sight-shadow').setAttribute('d',path);
+    $('tu-sight-line').setAttribute('d',path);
+    $('tu-sight-ring').setAttribute('transform',`translate(${x} ${y})`);
+    mark.style.display='block';
+  }
   function updateRadarVisibility() {
     const show = !!SETTINGS.radar && inBattle;
     if (show !== _radarShown) {
@@ -222,10 +282,14 @@
     panel.querySelectorAll('[data-range]').forEach(input=>{
       const key=input.dataset.range;
       input.value=SETTINGS[key];
-      input.nextElementSibling.textContent=input.value+({size:' px',opacity:'%',fov:'°',distance:' m'})[key];
+      if(key==='fov' || key==='cone') input.parentElement.hidden=(key==='cone')!==SETTINGS.railgun;
+      input.nextElementSibling.textContent=input.value+({size:' px',opacity:'%',fov:'°',cone:'°',distance:' m'})[key];
     });
     updateRadarVisibility();fit(mapWrap);
-    $('tanki-ui-wire').style.display = SETTINGS.wireframe || SETTINGS.labels || dropsEnabled() || assist.aim || assist.trigger ? '' : 'none';
+    $('tanki-ui-wire').style.display = SETTINGS.railgun || SETTINGS.wireframe || SETTINGS.labels || dropsEnabled() || assist.aim || assist.trigger ? '' : 'none';
+    if(!SETTINGS.railgun) $('tu-rail-cone').removeAttribute('d');
+    if(!SETTINGS.crosshair) $('tu-crosshair').style.display='none';
+    fit(panel);
     if (!dropsEnabled()) $('tu-drops').replaceChildren();
     panel.querySelectorAll('.tu-toggle').forEach(btn => {
       if(btn.dataset.setting in assist) return;
@@ -245,24 +309,37 @@
       btn.setAttribute('aria-pressed',String(assist[key]));
       btn.querySelector('.tu-val').textContent=assist[key]?'ON':'OFF';
     }
-    $('tu-aim-status').textContent=assist.aim||assist.trigger?'Waiting for target':'Off';
+    $('tu-aim-status').textContent=assist.aim||assist.trigger?'Waiting for target':
+      SETTINGS.railgun?'Guide only · Turn on Auto Aim to steer':'Off';
     lock=null;confirmation=null;revision++;
     if(!assist.trigger) detachProbe();
     $('tu-target-wire').setAttribute('d','');
     if(assist.aim || assist.trigger) $('tanki-ui-wire').style.display='';
   }
+  function drawCone(origin,yaw,half,range){
+    const basis=aimBasis, canvas=window.__tankFilter?.canvas;
+    if(!basis || !canvas) return;
+    const rect=canvas.getBoundingClientRect(),m=basis.mwmFull;
+    const points=[projectFloor(basis.mvpFull,mapPoint(m,origin),rect)];
+    for(let i=0;i<=16;i++){
+      const a=yaw+half*(i/8-1), forward=range*Math.cos(a);
+      const tip=[origin[0]+range*Math.sin(a),origin[1]+forward*m[10],origin[2]-forward*m[9]];
+      points.push(projectFloor(basis.mvpFull,mapPoint(m,tip),rect));
+    }
+    if(points.every(p=>p && p.every(Number.isFinite)))
+      $('tu-rail-cone').setAttribute('d',`M${points.join('L')}Z`);
+  }
   UI.assist=(clusters,W,H,active)=>{
-    if(!assist.aim && !assist.trigger) return null;
+    updateCrosshair(clusters,active,H);
+    UI.turnMs=35;
+    const enabled=assist.aim || assist.trigger;
+    if(!enabled && !SETTINGS.railgun) return null;
     const me=clusters[0], status=$('tu-aim-status');
-    const pause=reason=>{lock=null;confirmation=null;status.textContent=reason;return null;};
+    const pause=reason=>{lock=null;confirmation=null;if(enabled) status.textContent=reason;return null;};
+    if(SETTINGS.railgun) $('tu-rail-cone').removeAttribute('d');
     if(!active) return pause('Waiting for battle data');
-    if(!document.hasFocus() || document.hidden) return pause('Paused: focus the game');
-    if(panel.matches(':hover')) return pause('Paused: move the cursor off the panel');
-    if(document.activeElement?.matches('input:not([type=range]),textarea,[contenteditable=true]'))
-      return pause('Paused while typing');
     if(!me?.hasHull || !me.sn || me.sy<H*.55 || me.sy>H || Math.abs(me.sx-W/2)>W*.22)
       return pause('Waiting for your tank');
-    if(!clusters.some(c=>c.seen!=null)) return pause('Waiting for visibility data');
     if(!mapBasisForAim || !me.hull || !me.turret) return pause('Waiting for turret data');
     const up=mapBasisForAim;
     const forward=v=>v[1]*up[2]-v[2]*up[1];
@@ -270,7 +347,17 @@
     const axis=me.turret.axis;
     const origin=me.turret.mwm;
     const yaw=axis?Math.atan2(axis[0],forward(axis)):0;
-    const half=SETTINGS.fov*Math.PI/360, range=SETTINGS.distance*100;
+    const half=(SETTINGS.railgun?SETTINGS.cone:SETTINGS.fov)*Math.PI/360, range=SETTINGS.distance*100;
+    if(SETTINGS.railgun){
+      if(!axis?.every(Number.isFinite) || !Number.isFinite(yaw)) return pause('Waiting for turret direction');
+      drawCone(origin,yaw,half,range);
+    }
+    if(!enabled) return null;
+    if(!document.hasFocus() || document.hidden) return pause('Paused: focus the game');
+    if(!document.pointerLockElement && panel.matches(':hover')) return pause('Paused: move the cursor off the panel');
+    if(document.activeElement?.matches('input:not([type=range]),textarea,[contenteditable=true]'))
+      return pause('Paused while typing');
+    if(!clusters.some(c=>c.seen!=null)) return pause('Waiting for visibility data');
     const targets=[];
     for(const t of clusters.slice(1)){
       if(!t.seen || !t.hull || !t.sn || t.track==null || t.th!=='enemy' || t.observed!=='enemy' ||
@@ -281,23 +368,24 @@
       const offset=Math.atan2(Math.sin(angle),Math.cos(angle));
       if(Math.abs(offset)>half || distance>range) continue;
       const miss=Math.abs(Math.sin(offset))*Math.hypot(delta[0],forward(delta));
-      const aligned=miss<Math.min(65,t.size[0]*.17);
+      const aligned=miss<(SETTINGS.railgun?Math.min(30,t.size[0]*.08):Math.min(65,t.size[0]*.17));
       const score=.65*Math.abs(offset)/half+.35*distance/range-
         (lock===t.track ? .06 : 0)-(aligned ? .1 : 0);
       targets.push({t,distance,offset,aligned,score});
     }
     targets.sort((a,b)=>a.score-b.score);
-    if(!targets.length) return pause('No visible enemy in FOV and range');
+    if(!targets.length) return pause(SETTINGS.railgun?'No visible enemy in cone and range':'No visible enemy in FOV and range');
     const {t,distance,offset,aligned}=targets[0];
     if(lock!==t.track) confirmation=null;
     lock=t.track;
     const title=`#${lock} · ${Math.round(distance/100)} m`;
     const hold=reason=>{confirmation=null;status.textContent=title+' · '+reason;return null;};
-    status.textContent=title;
+    status.textContent=title+' · Aligned';
     const now=performance.now();
     if(!aligned){
-      hold('Aligning');
+      hold(assist.aim?'Aligning':'Turn on Auto Aim to steer');
       if(!assist.aim || now-lastTurn<70) return null;
+      if(SETTINGS.railgun) UI.turnMs=Math.max(12,Math.min(35,Math.round(Math.abs(offset)*700)));
       lastTurn=now;
       return offset<0?'z':'x';
     }
@@ -327,6 +415,7 @@
       const key = btn.dataset.setting;
       if(key in assist){assist[key]=!assist[key];showAssist();return;}
       SETTINGS[key] = !SETTINGS[key];
+      if(key==='railgun') showAssist();
       saveSettings();
       applySettings();
     });
@@ -673,16 +762,17 @@
   }
   // Track in map coordinates so camera motion cannot reassign a nearby tank.
   // The renderer supplies no player IDs. Never draw a remembered position.
-  let tracks=[], nextID=1, trackTeam=null, lastFrame=null, mapBasisForAim=null;
+  let tracks=[], nextID=1, trackTeam=null, lastFrame=null, mapBasisForAim=null, aimBasis=null;
   UI.trackTanks = (frame, clusters, active, team) => {
     const source=window.__tankFilter;
     if(source) source.visibility=active && (SETTINGS.visibility || assist.aim || assist.trigger);
     if (!active || (team && trackTeam && team!==trackTeam)) {
       tracks=[]; nextID=1; trackTeam=null; lastFrame=null;
     }
-    if (!active || !frame) return;
+    if (!active || !frame) {aimBasis=mapBasisForAim=null;return;}
     if (team) trackTeam=team;
     const basis=mapBasis(frame);
+    aimBasis=basis;
     mapBasisForAim=basis?.mwmFull.slice(8,11);
     if (!basis) return;
     const sampleFrame=source?.visFrame;
@@ -922,12 +1012,14 @@
     if(previousSettings!==settings) lastDropFrame=null;
     if(active!==inBattle) nextDropScan=0;
     const changed=active!==inBattle;
+    if(changed && !active) $('tu-rail-cone').removeAttribute('d');
     inBattle=active;
     scanDrops(performance.now());
     if (previousState === UI.state && previousSettings === settings && !changed) return;
     previousState = UI.state;
     previousSettings = settings;
     inBattle = active;
+    if(!active) $('tu-crosshair').style.display='none';
     updateRadarVisibility();
     updatePanel();
     draw();

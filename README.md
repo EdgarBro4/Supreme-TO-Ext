@@ -8,7 +8,10 @@ An ESP overlay for the browser version of Tanki Online. It works via the Chrome 
 - Starts in display-only mode. Driving is always manual in the packaged app.
 
 ## Controls
+- **Tanks → Barrel Sight Line:** The red line follows the turret. Its white ring shows the projected aim at a nearby visible tank's range, or at the configured Distance if no tank is near the line. The guide clips to the screen edge and does not account for cover, projectile drop, or travel time.
 The top tabs are **Aim**, **Tanks**, **Drops**, and **Radar**. Aim opens first, with both input switches off.
+
+**Aim → Railgun Mode** replaces the regular FOV with a saved horizontal cone angle (1–60°, default 12° total, or 6° either side of the turret). A gold guide shows the cone out to the Distance limit. You can preview it with both input switches off. Auto Aim and Trigger Bot only select targets inside the cone when enabled. Switch Railgun Mode off to restore the regular FOV. Weapon selection is manual.
 
 - **Visibility Check:** Green wireframes indicate pixels passed the depth test, red indicates blocked geometry, and gray indicates missing data. Requires WebGL 2. Draw order and partial cover can cause errors; camera visibility does not guarantee a clear shot.
 - **Aim:** The crosshair tab has a full horizontal field of view (5–150°, default 40°) and maximum distance (5–150 m, default 65 m). The yellow outline marks the selected enemy. Ranking favors turret alignment (65%) and proximity (35%) with a small preference for retaining the current target. Auto Aim uses Z/X. Trigger Bot taps Space. Both start off; F8 disables both. Focus loss, hovering over the panel, or missing visibility data pauses assistance.
