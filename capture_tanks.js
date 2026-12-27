@@ -1,9 +1,10 @@
 (() => {
   const S = window.__tankFilter;
   if (!S) return {err:'no S'};
-  if (window.__tankCapV === 2) return {ok:true, already:true};
-  window.__tankCapV = 2;
-  S.v3 = {frames:[], cur:null, frameId:0, maxFrames:12, progSig:new WeakMap(), progInfo:new WeakMap(), dbg:{posLoc:0,boundsOk:0,boundsFail:0,bufRead:0,vapPos:0,vapAny:0,tankWithBounds:0,tankNoBounds:0,tankAttribs:null}};
+  if (window.__tankCapV === 3 && S.v3) return {ok:true, already:true};
+  const upgrade=window.__tankCapV===2 && !!S.v3;
+  if(!upgrade) S.v3 = {frames:[], cur:null, frameId:0, maxFrames:12, progSig:new WeakMap(), progInfo:new WeakMap(), dbg:{posLoc:0,boundsOk:0,boundsFail:0,bufRead:0,vapPos:0,vapAny:0,tankWithBounds:0,tankNoBounds:0,tankAttribs:null}};
+  window.__tankCapV=3;
   const V = S.v3;
   const pstate = new WeakMap();
   const bufBounds = new WeakMap();
@@ -147,8 +148,81 @@
       const rec = {isTank, fb:!!gs(gl).fb, mwm:s.lastWorld, mwmFull:s.lastWorldFull, mvp:s.lastMvp, mvpFull:s.lastMvpFull, wc:s.wc||0, colors:s.colors, colorNames:s.colorNames, localBounds};
       V.cur.draws.push(rec);
       if (isTank) V.cur.tankDraws.push(rec);
+      if(isTank && !rec.fb && rec.mwm && rec.localBounds && gl.beginQuery && S.visibility){
+        try { measure(gl,rec); } catch {}
+      }
     }
     s.lastWorld=null; s.lastWorldFull=null; s.lastMvp=null; s.lastMvpFull=null; s.wc=0; s.mc=0; s.colors=null; s.colorNames=null;
+  }
+  // Issue asynchronous queries around existing draws; never wait for GPU readback.
+  const batches=new WeakMap();
+  function measure(gl,rec){
+    const now=performance.now();
+    let b=batches.get(gl);
+    if(!b){b={next:0};batches.set(gl,b);}
+    if(b.frame!==V.cur){
+      if(now<b.next || b.pending) return;
+      b.frame=V.cur;b.next=now+70;b.pending=[];
+      const collect=()=>{
+        if(gl.isContextLost()){b.pending=null;return;}
+        b.pending=b.pending.filter(({q,r})=>{
+          if(!gl.getQueryParameter(q,gl.QUERY_RESULT_AVAILABLE) && performance.now()<b.next+200) return true;
+          if(gl.getQueryParameter(q,gl.QUERY_RESULT_AVAILABLE)) r.seen=!!gl.getQueryParameter(q,gl.QUERY_RESULT);
+          gl.deleteQuery(q);return false;
+        });
+        if(b.pending.length) requestAnimationFrame(collect);
+        else {S.visFrame=b.frame;b.pending=null;}
+      };
+      requestAnimationFrame(collect);
+    }
+    if(!b.pending || b.pending.length>=192 || !gl.isEnabled(gl.DEPTH_TEST) ||
+       gl.getQuery(gl.ANY_SAMPLES_PASSED,gl.CURRENT_QUERY) ||
+       gl.getQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE,gl.CURRENT_QUERY)) return;
+    const q=gl.createQuery();
+    if(!q) return;
+    gl.beginQuery(gl.ANY_SAMPLES_PASSED,q);
+    b.pending.push({q,r:rec});
+    b.running=true;
+  }
+  function wrappedDraw(original){
+    return function(...args){
+      try{onDraw(this);}catch{}
+      const batch=batches.get(this);
+      if(!batch?.running) return original.apply(this,args);
+      try{return original.apply(this,args);}
+      finally{batch.running=false;this.endQuery(this.ANY_SAMPLES_PASSED);}
+    };
+  }
+  if(upgrade){
+    // Keep the existing buffer and shader caches when updating a running tab.
+    const proto=WebGL2RenderingContext.prototype;
+    if(!proto.drawElements.toString().includes('batch.running')){
+      const programs=new WeakMap(),use=proto.useProgram;
+      proto.useProgram=function(p){programs.set(this,p);return use.call(this,p);};
+      for(const name of ['drawElements','drawArrays','drawElementsInstanced','drawArraysInstanced','drawRangeElements']){
+        const draw=proto[name];
+        if(!draw) continue;
+        proto[name]=function(...args){
+          const frame=V.cur;
+          if(!S.visibility || !frame || !V.progSig.get(programs.get(this))) return draw.apply(this,args);
+          const count=frame.tankDraws.length;
+          try{
+            if(!this.getParameter(this.DRAW_FRAMEBUFFER_BINDING)) measure(this,null);
+          }catch{}
+          const batch=batches.get(this);
+          if(!batch?.running) return draw.apply(this,args);
+          try{return draw.apply(this,args);}
+          finally{
+            batch.running=false;
+            this.endQuery(this.ANY_SAMPLES_PASSED);
+            const entry=batch.pending.at(-1);
+            entry.r=frame.tankDraws[count];
+            if(!entry.r){this.deleteQuery(entry.q);batch.pending.pop();}
+          }
+        };
+      }
+    }
+    return {ok:true,upgraded:true};
   }
   function onClear(gl, mask) {
     if (mask & 0x4000) {
@@ -160,8 +234,8 @@
   }
   for (const proto of [WebGLRenderingContext.prototype, WebGL2RenderingContext.prototype]) {
     const ou=proto.uniformMatrix4fv; proto.uniformMatrix4fv=function(loc,transpose,data){ const r=ou.call(this,loc,transpose,data); try{onUM(this,loc,transpose,data);}catch(e){} return r; };
-    const ode=proto.drawElements; proto.drawElements=function(...a){ try{onDraw(this);}catch(e){} return ode.apply(this,a); };
-    const oda=proto.drawArrays; proto.drawArrays=function(...a){ try{onDraw(this);}catch(e){} return oda.apply(this,a); };
+    proto.drawElements=wrappedDraw(proto.drawElements);
+    proto.drawArrays=wrappedDraw(proto.drawArrays);
     const oc=proto.clear; proto.clear=function(mask){ try{onClear(this,mask);}catch(e){} return oc.apply(this,arguments); };
     // color-ish uniforms: 3f/4f (vec3/vec4)
     if (proto.uniform3f) { const o=proto.uniform3f; proto.uniform3f=function(loc,a,b,c){ const r=o.call(this,loc,a,b,c); try{onColorUniform(this,loc,[a,b,c]);}catch(e){} return r; }; }
@@ -257,6 +331,6 @@
     }catch(e){} return r; };
   }
   const gl2=WebGL2RenderingContext.prototype;
-  for (const n of ['drawElementsInstanced','drawArraysInstanced','drawRangeElements']) { const o=gl2[n]; if(!o) continue; gl2[n]=function(...a){ try{onDraw(this);}catch(e){} return o.apply(this,a); }; }
+  for (const n of ['drawElementsInstanced','drawArraysInstanced','drawRangeElements']) { const o=gl2[n]; if(o) gl2[n]=wrappedDraw(o); }
   return {ok:true};
 })()

@@ -5,11 +5,17 @@ An ESP overlay for the browser version of Tanki Online. It works via the Chrome 
 ## What it does
 - Shows enemies on the minimap/radar.
 - `3D WIREFRAME` draws projected boxes around the hull and turret. If hull bounds are unavailable, the outline uses estimated dimensions.
-- Display only (ESP) — no auto-movement and no auto-shooting.
+- Starts in display-only mode. Driving is always manual in the packaged app.
 
 ## Controls
-- Click `RADAR`, `3D WIREFRAME`, `DROP ZONES`, or `IGNORE TEAMMATES` to toggle and save each setting.
-- `DROP ZONES` (experimental) marks a detected parachute with a gray `DROP` square until two color readings identify a crystal (cyan) or gold (yellow). Gray can include other supplies. Map anchors survive brief detection gaps of up to 1.2 seconds. Slopes, raised platforms and similar colors can affect accuracy.
+The top tabs are **Aim**, **Tanks**, **Drops**, and **Radar**. Aim opens first, with both input switches off.
+
+- **Visibility Check:** Green wireframes indicate pixels passed the depth test, red indicates blocked geometry, and gray indicates missing data. Requires WebGL 2. Draw order and partial cover can cause errors; camera visibility does not guarantee a clear shot.
+- **Aim:** The crosshair tab has a full horizontal field of view (5–150°, default 40°) and maximum distance (5–150 m, default 65 m). The yellow outline marks the selected enemy. Ranking favors turret alignment (65%) and proximity (35%) with a small preference for retaining the current target. Auto Aim uses Z/X. Trigger Bot taps Space. Both start off; F8 disables both. Focus loss, hovering over the panel, or missing visibility data pauses assistance.
+- **Shot checks:** The trigger requires a visible hull on successive readings, a steady turret, close horizontal alignment, ground heights within 0.45 m, and depth samples along the estimated firing path. It holds fire if the checks are unavailable. Very close targets (within about 6 m) leave too little space for sampling. These are estimates from rendered geometry. Thin obstacles, movement, latency, weapon spread, and projectile travel can still cause misses.
+- **Tanks:** Toggle wireframes, tracking IDs with estimated distance, and teammate filtering. IDs are local estimates and can change after a tank disappears.
+- **Drops:** Toggle crystals, gold, and unidentified drops independently. Gray `DROP` squares can include other supplies. Two matching color readings identify crystal (cyan) or gold (yellow). With visible map geometry, squares can persist for up to 1.8 seconds after detection stops. Slopes, raised platforms and similar colors can affect accuracy.
+- **Radar:** Toggle the battle radar, adjust size (120–400 px) and opacity (20–100%), or reset its position to the lower left. Settings are saved in the browser.
 - `Right Shift` hides or shows the settings panel while enabled features stay active.
 
 ## How it works

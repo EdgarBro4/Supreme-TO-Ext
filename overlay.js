@@ -3,9 +3,13 @@
  * Bridge with Python: window.__tankiUI.state <- bot writes tank positions & team tags.
  */
 (() => {
-  if (window.__tankiUI && window.__tankiUI.installed) return;
+  if (window.__tankiUI?.version===8 && document.getElementById('tanki-ui-panel')) return;
+  window.__tankiUI?.dispose?.();
+  document.getElementById('tanki-ui-root')?.remove();
+  document.getElementById('tanki-ui-style')?.remove();
   const UI = window.__tankiUI = {
     installed: true,
+    version: 8,
     state: null,
     map: null,
     cmd: null,
@@ -13,12 +17,20 @@
   };
 
   const SETTINGS_KEY = 'supremetanki-settings';
-  const SETTINGS = { radar: true, wireframe: true, drops: true, ignoreTeammates: true };
+  const SETTINGS = { radar: true, wireframe: true, labels: true, ignoreTeammates: true,
+    visibility:true, crystal: true, gold: true, unknownDrop: true, size: 220, opacity: 100,
+    fov:40, distance:65 };
+  const limits = {size:[120,400], opacity:[20,100],fov:[5,150],distance:[5,150]};
+  const dropsEnabled = () => SETTINGS.crystal || SETTINGS.gold || SETTINGS.unknownDrop;
+  let revision = 0;
   let inBattle = false;
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
     for (const key of Object.keys(SETTINGS)) {
-      if (typeof saved?.[key] === 'boolean') SETTINGS[key] = saved[key];
+      if (key in limits) {
+        if(Number.isFinite(saved?.[key])) SETTINGS[key]=Math.max(limits[key][0],Math.min(limits[key][1],saved[key]));
+      } else if (typeof saved?.[key] === 'boolean') SETTINGS[key] = saved[key];
+      else if (['crystal','gold','unknownDrop'].includes(key) && saved?.drops===false) SETTINGS[key]=false;
     }
   } catch (e) {}
   function saveSettings() {
@@ -28,15 +40,33 @@
   const CSS = `
   #tanki-ui-root { position: fixed; inset: 0; z-index: 2147483000;
     pointer-events: none; font-family: "Segoe UI", Roboto, Arial, sans-serif; }
-  #tanki-ui-panel { position: absolute; right: 10px; top: 118px; width: 236px;
+  #tanki-ui-panel { position: absolute; right: 10px; top: 118px; width: min(252px, calc(100vw - 30px));
+    z-index: 2; max-height: calc(100vh - 28px); overflow-y: auto; overscroll-behavior: contain;
     background: rgba(24,8,10,.88); border: 1px solid #b83232; border-radius: 8px;
-    color: #f6e2e2; font-size: 12px; line-height: 1.45; padding: 8px 10px;
+    color: #f6e2e2; font-size: 12px; line-height: 1.45; padding: 10px 12px;
     pointer-events: auto; box-shadow: 0 4px 18px rgba(0,0,0,.55); }
   #tanki-ui-panel .tu-title { font-weight: 800; letter-spacing: 1px;
     color: #ff6b6b; font-size: 13px; display: flex; justify-content: space-between;
     align-items: center; cursor: move; user-select: none; touch-action: none;
     text-shadow: 0 0 8px rgba(255,40,40,.45); }
   .tu-sep { height: 1px; background: rgba(184,50,50,.45); margin: 7px 0; }
+  #tanki-ui-panel [hidden] {display:none!important}
+  #tanki-ui-panel .tu-tabs {display:flex;gap:5px;margin:9px 0 11px}
+  #tanki-ui-panel .tu-tabs svg {display:block;margin:0 auto 3px;width:17px;height:17px;
+    fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  #tanki-ui-panel .tu-tabs button[data-page] {min-width:0;padding:6px 2px}
+  #tanki-ui-panel .tu-tabs button:hover {border-color:#ff6569}
+  #tu-target-wire {filter:drop-shadow(0 0 3px #ffba00);stroke-width:2.5}
+  #tanki-ui-panel .tu-tabs button,#tu-reset {flex:1;padding:6px 4px;cursor:pointer;
+    font:600 11px "Segoe UI",sans-serif;color:#f2c5c5;border:1px solid #723335;
+    background:#301518;border-radius:4px}
+  #tanki-ui-panel .tu-tabs button[aria-pressed=true] {color:white;background:#ac252c;border-color:#ff5959}
+  #tanki-ui-panel .tu-page {min-height:195px}
+  #tanki-ui-panel label {display:grid;grid-template-columns:62px 1fr 45px;align-items:center;gap:4px;margin:7px 0}
+  #tanki-ui-panel input[type=range] {width:100%;accent-color:#f34145;cursor:pointer;pointer-events:auto}
+  #tanki-ui-panel output {text-align:right;font-variant-numeric:tabular-nums}
+  #tu-reset {width:100%}
+  #tanki-ui-panel .tu-note {font-size:11px;color:#dfb5b5;margin:6px 0}
   .tu-toggle { display: flex; align-items: center; justify-content: space-between;
     width: 100%; margin-bottom: 5px; padding: 5px 8px; border-radius: 5px;
     border: 1px solid #6d2b2b; background: rgba(40,12,14,.9); color: #c99a9a;
@@ -52,13 +82,13 @@
   #tanki-ui-panel .tu-k { color: #b58a8a; }
   #tanki-ui-panel .tu-v { color: #fff0f0; text-align: right; }
   #tanki-ui-panel .tu-hint { margin-top: 6px; color: #a87b7b; font-size: 10px; }
-  #tanki-ui-map-wrap { position: absolute; right: 10px; top: 440px; width: 220px; }
+  #tanki-ui-map-wrap { position: absolute; left: 14px; bottom: 90px; width: 220px; }
   #tanki-ui-map-drag { height: 20px; display: flex; align-items: center; justify-content: center;
     background: rgba(24,8,10,.92); border: 1px solid #b83232; border-bottom: none;
     border-radius: 8px 8px 0 0; color: #ff6b6b; font-size: 10px; font-weight: 800;
     letter-spacing: .8px; cursor: move; user-select: none; touch-action: none;
     pointer-events: auto; }
-  #tanki-ui-map { display: block; width: 220px; height: 220px;
+  #tanki-ui-map { display: block; width: 100%; height: auto; aspect-ratio:1; box-sizing:border-box;
     background: rgba(18,6,8,.92); border: 1px solid #b83232; border-radius: 0 0 8px 8px;
     pointer-events: none; box-shadow: 0 4px 18px rgba(0,0,0,.5); }
   #tanki-ui-wire { position: absolute; inset: 0; width: 100%; height: 100%;
@@ -73,6 +103,7 @@
     text-align: right; margin-top: -2px; }
   `;
   const style = document.createElement('style');
+  style.id = 'tanki-ui-style';
   style.textContent = CSS;
   document.documentElement.appendChild(style);
 
@@ -81,18 +112,50 @@
   root.innerHTML = `
     <svg id="tanki-ui-wire" aria-hidden="true">
       <path id="tu-enemy-wire" stroke="#ff3838"/>
+      <path id="tu-visible-wire" stroke="#38ff77"/>
       <path id="tu-ally-wire" stroke="#509aff"/>
       <path id="tu-unknown-wire" stroke="#c3c8cf"/>
+      <path id="tu-target-wire" stroke="#ffe72c"/>
+      <g id="tu-labels" text-anchor="middle" font-size="12" font-weight="700" stroke="#0b090c" stroke-width="3" paint-order="stroke"></g>
       <g id="tu-drops" stroke-width="2" stroke-linejoin="round"></g>
     </svg>
     <div id="tanki-ui-watermark">Supreme<small>TANKI</small></div>
     <div id="tanki-ui-panel">
       <div class="tu-title">SUPREME TANKI</div>
-      <div class="tu-sep"></div>
-      <button class="tu-toggle" data-setting="radar"><span>RADAR</span><span class="tu-val"></span></button>
+      <div class="tu-tabs">
+        <button data-page="aim" aria-pressed="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M1 12h6m10 0h6M12 1v6m0 10v6"/><circle cx="12" cy="12" r="1"/></svg>Aim</button>
+        <button data-page="tanks" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="2" y="13" width="20" height="7" rx="3.5"/><path d="M5 13l2-6h7l2 6M14 8l8-4M7 16.5h.1m5 0h.1m5 0h.1"/></svg>Tanks</button>
+        <button data-page="zones" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 11a10 9 0 0 1 20 0H2l7 6m13-6-7 6M8 11c0-12 8-12 8 0M9 17h6v5H9z"/></svg>Drops</button>
+        <button data-page="map" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><path d="M12 12l7-7"/><circle cx="8" cy="14" r="1"/></svg>Radar</button>
+      </div>
+      <div class="tu-page" id="tu-tanks" hidden>
       <button class="tu-toggle" data-setting="wireframe"><span>3D WIREFRAME</span><span class="tu-val"></span></button>
-      <button class="tu-toggle" data-setting="drops"><span>DROP ZONES</span><span class="tu-val"></span></button>
+      <button class="tu-toggle" data-setting="visibility"><span>VISIBILITY CHECK</span><span class="tu-val"></span></button>
+      <button class="tu-toggle" data-setting="labels"><span>TANK ID &amp; DISTANCE</span><span class="tu-val"></span></button>
       <button class="tu-toggle" data-setting="ignoreTeammates"><span>IGNORE TEAMMATES</span><span class="tu-val"></span></button>
+      <div class="tu-note">Green: visible · Red: blocked · Gray: unconfirmed</div>
+      </div>
+      <div class="tu-page" id="tu-aim">
+        <button class="tu-toggle" data-setting="aim"><span>AUTO AIM</span><span class="tu-val"></span></button>
+        <button class="tu-toggle" data-setting="trigger"><span>TRIGGER BOT</span><span class="tu-val"></span></button>
+        <label>FOV<input type="range" min="5" max="150" step="5" data-range="fov"><output></output></label>
+        <label>Distance<input type="range" min="5" max="150" step="5" data-range="distance"><output></output></label>
+        <div class="tu-note" id="tu-aim-status">Off</div>
+        <div class="tu-note">Z/X turn the turret. Space fires. F8 disables both.</div>
+      </div>
+      <div class="tu-page" id="tu-zones" hidden>
+        <button class="tu-toggle" data-setting="crystal"><span style="color:#55eaff">CRYSTAL</span><span class="tu-val"></span></button>
+        <button class="tu-toggle" data-setting="gold"><span style="color:#ffcb38">GOLD</span><span class="tu-val"></span></button>
+        <button class="tu-toggle" data-setting="unknownDrop"><span>UNIDENTIFIED DROPS</span><span class="tu-val"></span></button>
+        <div class="tu-note">Squares mark estimated landing areas.</div>
+      </div>
+      <div class="tu-page" id="tu-map" hidden>
+        <button class="tu-toggle" data-setting="radar"><span>RADAR</span><span class="tu-val"></span></button>
+        <label>Size<input type="range" min="120" max="400" step="10" data-range="size"><output></output></label>
+        <label>Opacity<input type="range" min="20" max="100" step="5" data-range="opacity"><output></output></label>
+        <button id="tu-reset">Reset radar position</button>
+        <div class="tu-note">Radar appears during battles.</div>
+      </div>
       <div class="tu-sep"></div>
       <div class="tu-row"><span class="tu-k">Enemies</span><span class="tu-v" id="tu-count">—</span></div>
       <div class="tu-row"><span class="tu-k">Allies</span><span class="tu-v" id="tu-allies">—</span></div>
@@ -112,6 +175,35 @@
   const canvas = $('tanki-ui-map'), ctx = canvas.getContext('2d');
   const enemyWire = $('tu-enemy-wire'), allyWire = $('tu-ally-wire');
   const panel = $('tanki-ui-panel'), mapWrap = $('tanki-ui-map-wrap');
+  function fit(el) {
+    if (!el.offsetWidth) return;
+    const r=el.getBoundingClientRect();
+    if(r.left<0 || r.right>innerWidth) {
+      el.style.left=Math.max(0,Math.min(innerWidth-r.width,r.left))+'px';
+      el.style.right='auto';
+    }
+    if(r.top<0 || r.bottom>innerHeight){
+      el.style.top=Math.max(0,Math.min(innerHeight-r.height,r.top))+'px';
+      el.style.bottom='auto';
+    }
+  }
+  const fitWindows=()=>{fit(panel);fit(mapWrap);};
+  panel.querySelectorAll('[data-page]').forEach(button=>button.onclick=()=>{
+    panel.querySelectorAll('[data-page]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
+    panel.querySelectorAll('.tu-page').forEach(p=>p.hidden=p.id!=='tu-'+button.dataset.page);
+    fit(panel);
+  });
+  panel.querySelectorAll('[data-range]').forEach(input=>{
+    input.oninput=()=>{
+      SETTINGS[input.dataset.range]=input.valueAsNumber;
+      saveSettings();applySettings();
+    };
+  });
+  $('tu-reset').onclick=()=>{
+    try { localStorage.removeItem('supremetanki-map-pos'); } catch {}
+    for(const key of ['left','right','top','bottom']) mapWrap.style.removeProperty(key);
+    fit(mapWrap);
+  };
 
   // --- settings toggles ---
   let _radarShown = null;
@@ -120,22 +212,120 @@
     if (show !== _radarShown) {
       _radarShown = show;
       mapWrap.style.display = show ? '' : 'none';
+      if(show) fit(mapWrap);
     }
   }
   function applySettings() {
-    updateRadarVisibility();
-    $('tanki-ui-wire').style.display = SETTINGS.wireframe || SETTINGS.drops ? '' : 'none';
-    if (!SETTINGS.drops) $('tu-drops').replaceChildren();
+    revision++;
+    mapWrap.style.width=`min(${SETTINGS.size}px, 98vw, calc(100vh - 28px))`;
+    mapWrap.style.opacity=SETTINGS.opacity/100;
+    panel.querySelectorAll('[data-range]').forEach(input=>{
+      const key=input.dataset.range;
+      input.value=SETTINGS[key];
+      input.nextElementSibling.textContent=input.value+({size:' px',opacity:'%',fov:'°',distance:' m'})[key];
+    });
+    updateRadarVisibility();fit(mapWrap);
+    $('tanki-ui-wire').style.display = SETTINGS.wireframe || SETTINGS.labels || dropsEnabled() || assist.aim || assist.trigger ? '' : 'none';
+    if (!dropsEnabled()) $('tu-drops').replaceChildren();
     panel.querySelectorAll('.tu-toggle').forEach(btn => {
+      if(btn.dataset.setting in assist) return;
       const on = !!SETTINGS[btn.dataset.setting];
       btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed',String(on));
       btn.querySelector('.tu-val').textContent = on ? 'ON' : 'OFF';
     });
   }
+  // Input permissions are session-only and never restored from storage.
+  const assist={aim:false,trigger:false};
+  let lock=null, nextShot=0, confirmation=null, lastTurn=-Infinity;
+  function showAssist(){
+    for(const key of Object.keys(assist)){
+      const btn=panel.querySelector(`[data-setting="${key}"]`);
+      btn.classList.toggle('on',assist[key]);
+      btn.setAttribute('aria-pressed',String(assist[key]));
+      btn.querySelector('.tu-val').textContent=assist[key]?'ON':'OFF';
+    }
+    $('tu-aim-status').textContent=assist.aim||assist.trigger?'Waiting for target':'Off';
+    lock=null;confirmation=null;revision++;
+    if(!assist.trigger) detachProbe();
+    $('tu-target-wire').setAttribute('d','');
+    if(assist.aim || assist.trigger) $('tanki-ui-wire').style.display='';
+  }
+  UI.assist=(clusters,W,H,active)=>{
+    if(!assist.aim && !assist.trigger) return null;
+    const me=clusters[0], status=$('tu-aim-status');
+    const pause=reason=>{lock=null;confirmation=null;status.textContent=reason;return null;};
+    if(!active) return pause('Waiting for battle data');
+    if(!document.hasFocus() || document.hidden) return pause('Paused: focus the game');
+    if(panel.matches(':hover')) return pause('Paused: move the cursor off the panel');
+    if(document.activeElement?.matches('input:not([type=range]),textarea,[contenteditable=true]'))
+      return pause('Paused while typing');
+    if(!me?.hasHull || !me.sn || me.sy<H*.55 || me.sy>H || Math.abs(me.sx-W/2)>W*.22)
+      return pause('Waiting for your tank');
+    if(!clusters.some(c=>c.seen!=null)) return pause('Waiting for visibility data');
+    if(!mapBasisForAim || !me.hull || !me.turret) return pause('Waiting for turret data');
+    const up=mapBasisForAim;
+    const forward=v=>v[1]*up[2]-v[2]*up[1];
+    const height=v=>v[0]*up[0]+v[1]*up[1]+v[2]*up[2];
+    const axis=me.turret.axis;
+    const origin=me.turret.mwm;
+    const yaw=axis?Math.atan2(axis[0],forward(axis)):0;
+    const half=SETTINGS.fov*Math.PI/360, range=SETTINGS.distance*100;
+    const targets=[];
+    for(const t of clusters.slice(1)){
+      if(!t.seen || !t.hull || !t.sn || t.track==null || t.th!=='enemy' || t.observed!=='enemy' ||
+          t.sx<=0 || t.sx>=W || t.sy<=0 || t.sy>=H) continue;
+      const delta=t.origin.map((v,i)=>v-origin[i]);
+      const distance=Math.hypot(...t.origin.map((v,i)=>v-me.origin[i]));
+      const angle=Math.atan2(delta[0],forward(delta))-yaw;
+      const offset=Math.atan2(Math.sin(angle),Math.cos(angle));
+      if(Math.abs(offset)>half || distance>range) continue;
+      const miss=Math.abs(Math.sin(offset))*Math.hypot(delta[0],forward(delta));
+      const aligned=miss<Math.min(65,t.size[0]*.17);
+      const score=.65*Math.abs(offset)/half+.35*distance/range-
+        (lock===t.track ? .06 : 0)-(aligned ? .1 : 0);
+      targets.push({t,distance,offset,aligned,score});
+    }
+    targets.sort((a,b)=>a.score-b.score);
+    if(!targets.length) return pause('No visible enemy in FOV and range');
+    const {t,distance,offset,aligned}=targets[0];
+    if(lock!==t.track) confirmation=null;
+    lock=t.track;
+    const title=`#${lock} · ${Math.round(distance/100)} m`;
+    const hold=reason=>{confirmation=null;status.textContent=title+' · '+reason;return null;};
+    status.textContent=title;
+    const now=performance.now();
+    if(!aligned){
+      hold('Aligning');
+      if(!assist.aim || now-lastTurn<70) return null;
+      lastTurn=now;
+      return offset<0?'z':'x';
+    }
+    if(!assist.trigger || now<nextShot) return null;
+    const floor=c=>height(c.origin)+c.hull.bounds.min[2];
+    if(Math.abs(floor(t)-floor(me))>45) return hold('Different elevation');
+    if(!axis || Math.abs(height(axis))*distance>70 || now-lastTurn<130) return hold('Turret settling');
+    if(!t.hullSeen || Date.now()-t.readAt>145) return hold('Hull obscured');
+    const matrix=lastFrame && mapBasis(lastFrame)?.mwmFull;
+    if(!matrix || !t.pos) return hold('Waiting for geometry');
+    const start=mapPoint(matrix,origin);
+    start[2]+=45;
+    const end=[...t.pos];end[2]=start[2];
+    if(!clearPath(start,end,lock)) return hold(verdict?.id===lock && !verdict.clear ? 'Path blocked' : 'Checking cover');
+    if(!confirmation || now-confirmation.at>250){
+      confirmation={at:now,frame:t.readAt};
+      return null;
+    }
+    if(confirmation.frame===t.readAt || now-confirmation.at<75) return null;
+    confirmation=null;
+    nextShot=now+350;
+    return 'space';
+  };
   panel.querySelectorAll('.tu-toggle').forEach(btn => {
     btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       const key = btn.dataset.setting;
+      if(key in assist){assist[key]=!assist[key];showAssist();return;}
       SETTINGS[key] = !SETTINGS[key];
       saveSettings();
       applySettings();
@@ -145,13 +335,26 @@
 
   // Right Shift hides only the settings panel.
   function onKey(ev) {
+    if(ev.code==='F8'){
+      assist.aim=assist.trigger=false;
+      showAssist();
+      return;
+    }
     if (ev.code === 'ShiftRight' || (ev.key === 'Shift' && ev.location === 2)) {
       ev.preventDefault();
       ev.stopPropagation();
-      if (!ev.repeat) panel.hidden = !panel.hidden;
+      if (!ev.repeat) {panel.hidden = !panel.hidden;fit(panel);}
     }
   }
   window.addEventListener('keydown', onKey, true);
+  window.addEventListener('resize',fitWindows);
+  UI.dispose = () => {
+    detachProbe();
+    window.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('resize',fitWindows);
+    root.remove();
+    style.remove();
+  };
 
   // --- draggable windows, positions remembered across reloads ---
   function makeDraggable(el, handle, key) {
@@ -161,6 +364,7 @@
       if (Array.isArray(saved) && saved.length === 2) {
         el.style.right = 'auto';
         el.style.left = Math.max(0, Math.min(innerWidth - el.offsetWidth, saved[0])) + 'px';
+        el.style.bottom='auto';
         el.style.top = Math.max(0, Math.min(innerHeight - el.offsetHeight, saved[1])) + 'px';
       }
     } catch (e) {}
@@ -169,6 +373,7 @@
       ev.preventDefault(); ev.stopPropagation();
       const r = el.getBoundingClientRect();
       el.style.right = 'auto';
+      el.style.bottom = 'auto';
       el.style.left = r.left + 'px';
       el.style.top = r.top + 'px';
       ox = ev.clientX - r.left; oy = ev.clientY - r.top;
@@ -194,6 +399,7 @@
   }
   makeDraggable(panel, panel.querySelector('.tu-title'), 'supremetanki-panel-pos');
   makeDraggable(mapWrap, $('tanki-ui-map-drag'), 'supremetanki-map-pos');
+  fitWindows();
 
 
   function fmtDist(w) {
@@ -293,26 +499,44 @@
     $('tu-unknown').textContent = String(list.length - enemies.length - allies.length);
     let best = null;
     for (const e of enemies) {
-      if (e.w == null) continue;
-      if (!best || e.w < best.w) best = e;
+      if (e.rangeM == null) continue;
+      if (!best || e.rangeM < best.rangeM) best = e;
     }
-    nearestEl.textContent = best ? `#${best.id} · ${fmtDist(best.w)}` : '—';
+    nearestEl.textContent = best ? `#${best.id} · ${fmtDist(best.rangeM)}` : '—';
   }
 
   function updateWireframe() {
-    const paths = ['', '', ''];
-    if (SETTINGS.wireframe && inBattle) {
+    const paths = ['', '', '', '', ''];
+    const labels=document.createDocumentFragment();
+    if ((SETTINGS.wireframe || SETTINGS.labels || lock!=null) && inBattle) {
       for (const e of allTanks(UI.state)) {
         if (SETTINGS.ignoreTeammates && e.th === 'ally') continue;
+        const selected=lock!=null && e.id===lock && e.th==='enemy' && e.seen===true;
+        if(SETTINGS.labels && e.boxes?.length){
+          const points=e.boxes.flat();
+          const tag=document.createElementNS('http://www.w3.org/2000/svg','text');
+          const xs=points.map(p=>p[0]);
+          tag.setAttribute('x',(Math.min(...xs)+Math.max(...xs))/2);
+          tag.setAttribute('y',Math.max(14,Math.min(...points.map(p=>p[1]))-6));
+          tag.setAttribute('fill',selected?'#ffe72c':e.th==='ally'?'#87bbff':e.th==='enemy'?'#ff7676':'#e3e5eb');
+          tag.textContent=[e.id!=null?`#${e.id}`:'',Number.isFinite(e.rangeM)?fmtDist(e.rangeM):''].filter(Boolean).join(' · ');
+          labels.appendChild(tag);
+        }
+        if(!SETTINGS.wireframe && !selected) continue;
         for (const p of e.boxes || []) {
           if (p.length !== 8) continue;
-          paths[e.th === 'ally' ? 1 : e.th === 'enemy' ? 0 : 2] +=
+          const index=selected ? 4 : SETTINGS.visibility ? (e.seen==null?2:e.seen?3:0)
+            : e.th === 'ally' ? 1 : e.th === 'enemy' ? 0 : 2;
+          paths[index] +=
             `M${p[0]}L${p[1]} ${p[3]} ${p[2]}Z M${p[4]}L${p[5]} ${p[7]} ${p[6]}Z` +
             `M${p[0]}L${p[4]}M${p[1]}L${p[5]}M${p[2]}L${p[6]}M${p[3]}L${p[7]}`;
         }
       }
     }
     enemyWire.setAttribute('d', paths[0]);
+    $('tu-visible-wire').setAttribute('d',paths[3]);
+    $('tu-target-wire').setAttribute('d',paths[4]);
+    $('tu-labels').replaceChildren(labels);
     allyWire.setAttribute('d', paths[1]);
     $('tu-unknown-wire').setAttribute('d', paths[2]);
   }
@@ -323,7 +547,8 @@
   const tile = document.createElement('canvas');
   tile.width = tile.height = 24;
   const sample = tile.getContext('2d', {willReadFrequently:true});
-  let nextDropScan = 0, tracked = [], lastDropFrame, lastFloor=null;
+  let nextDropScan = 0, tracked = [], lastDropFrame, lastFloor=null, lastProjection=0;
+  const DROP_GAP=1800;
   // Static map sections share a model-view transform. Convert camera
   // coordinates into that frame once, and reproject with the current MVP.
   function mapBasis(frame) {
@@ -345,17 +570,144 @@
     const x=point[0]-m[12], y=point[1]-m[13], z=point[2]-m[14];
     return [0,4,8].map(i=>x*m[i]+y*m[i+1]+z*m[i+2]);
   }
+  // Test the firing corridor against the scene's depth buffer before it is
+  // discarded. Each query covers one point. No color or depth writes.
+  let probe=null, pending=null, verdict=null;
+  showAssist();
+  function detachProbe(){
+    if(!probe) return;
+    const {gl,program,vao,restore,queries}=probe;
+    restore();
+    for(const q of queries) gl.deleteQuery(q);
+    gl.deleteVertexArray(vao);
+    gl.deleteProgram(program);
+    probe=pending=verdict=null;
+  }
+  function installProbe(gl){
+    const program=gl.createProgram();
+    for(const [type,src] of [
+      [gl.VERTEX_SHADER,'#version 300 es\nuniform vec4 point;void main(){gl_Position=point;gl_PointSize=1.0;}'],
+      [gl.FRAGMENT_SHADER,'#version 300 es\nprecision highp float;out vec4 color;void main(){color=vec4(0.0);}']
+    ]){
+      const shader=gl.createShader(type);
+      gl.shaderSource(shader,src);gl.compileShader(shader);
+      gl.attachShader(program,shader);gl.deleteShader(shader);
+    }
+    gl.linkProgram(program);
+    if(!gl.getProgramParameter(program,gl.LINK_STATUS)){gl.deleteProgram(program);return;}
+    const point=gl.getUniformLocation(program,'point'),vao=gl.createVertexArray();
+    const draw=gl.drawArrays,bind=gl.bindFramebuffer,clear=gl.clear;
+    const queries=[],mode=gl.ANY_SAMPLES_PASSED;
+    const inspect=()=>{
+      if(!pending || queries.length || gl.isContextLost()) return;
+      const frame=window.__tankFilter?.v3?.cur;
+      if(!frame?.tankDraws.length || gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING)) return;
+      const basis=mapBasis(frame);
+      if(!basis || gl.getQuery(mode,gl.CURRENT_QUERY) ||
+         gl.getQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE,gl.CURRENT_QUERY) ||
+         gl.getParameter(gl.TRANSFORM_FEEDBACK_ACTIVE) || !gl.getParameter(gl.DEPTH_BITS)) return;
+      const job=pending;pending=null;
+      const m=basis.mvpFull, clips=[];
+      const n=Math.min(28,Math.ceil((job.length-620)/170)+1);
+      if(n<2) return;
+      for(let i=0;i<n;i++){
+        const a=(330+(job.length-620)*i/(n-1))/job.length;
+        const [x,y,z]=job.start.map((v,k)=>v+(job.end[k]-v)*a);
+        const clip=[0,1,2,3].map(k=>m[k]*x+m[4+k]*y+m[8+k]*z+m[12+k]);
+        if(!(clip[3]>0) || !clip.slice(0,3).every(v=>Math.abs(v)<clip[3])) return;
+        clips.push(clip);
+      }
+      const oldProgram=gl.getParameter(gl.CURRENT_PROGRAM),oldVao=gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+      const mask=gl.getParameter(gl.COLOR_WRITEMASK),depth=gl.getParameter(gl.DEPTH_WRITEMASK);
+      const func=gl.getParameter(gl.DEPTH_FUNC),test=gl.isEnabled(gl.DEPTH_TEST);
+      try{
+        gl.useProgram(program);gl.bindVertexArray(vao);
+        gl.colorMask(false,false,false,false);gl.depthMask(false);
+        gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);
+        for(const clip of clips){
+          const q=gl.createQuery();if(!q) break;
+          queries.push(q);gl.uniform4fv(point,clip);
+          gl.beginQuery(mode,q);
+          try{draw.call(gl,gl.POINTS,0,1);}finally{gl.endQuery(mode);}
+        }
+      } finally {
+        gl.useProgram(oldProgram);gl.bindVertexArray(oldVao);
+        gl.colorMask(...mask);gl.depthMask(depth);gl.depthFunc(func);
+        if(!test) gl.disable(gl.DEPTH_TEST);
+      }
+      const collect=()=>{
+        if(probe?.queries!==queries || gl.isContextLost()) return;
+        const ready=queries.every(q=>gl.getQueryParameter(q,gl.QUERY_RESULT_AVAILABLE));
+        if(!ready && performance.now()-job.at<140){requestAnimationFrame(collect);return;}
+        job.clear=ready && queries.length===n && queries.every(q=>gl.getQueryParameter(q,gl.QUERY_RESULT));
+        verdict=job;
+        for(const q of queries.splice(0)) gl.deleteQuery(q);
+      };
+      requestAnimationFrame(collect);
+    };
+    function switchBuffer(target,fb){
+      if(pending && fb && target!==gl.READ_FRAMEBUFFER) try{inspect();}catch{verdict=null;}
+      return bind.call(this,target,fb);
+    }
+    function clearBuffer(mask){
+      if(pending && mask&gl.DEPTH_BUFFER_BIT) try{inspect();}catch{verdict=null;}
+      return clear.call(this,mask);
+    }
+    gl.bindFramebuffer=switchBuffer;gl.clear=clearBuffer;
+    probe={gl,program,vao,queries,restore(){
+      if(gl.bindFramebuffer===switchBuffer) delete gl.bindFramebuffer;
+      if(gl.clear===clearBuffer) delete gl.clear;
+    }};
+  }
+  function clearPath(start,end,id){
+    const gl=window.__tankFilter?.canvas?.getContext('webgl2');
+    if(!gl || gl.isContextLost()) return false;
+    if(probe && probe.gl!==gl) detachProbe();
+    if(!probe) installProbe(gl);
+    if(!probe) return false;
+    const dist=(a,b)=>Math.hypot(...a.map((v,i)=>v-b[i]));
+    const at=performance.now();
+    if(!probe.queries.length) pending={start,end,id,at,length:dist(start,end)};
+    return verdict?.clear && verdict.id===id && at-verdict.at<140 &&
+      dist(start,verdict.start)<65 && dist(end,verdict.end)<65;
+  }
   // Track in map coordinates so camera motion cannot reassign a nearby tank.
   // The renderer supplies no player IDs. Never draw a remembered position.
-  let tracks=[], nextID=1, trackTeam=null, lastFrame=null;
+  let tracks=[], nextID=1, trackTeam=null, lastFrame=null, mapBasisForAim=null;
   UI.trackTanks = (frame, clusters, active, team) => {
+    const source=window.__tankFilter;
+    if(source) source.visibility=active && (SETTINGS.visibility || assist.aim || assist.trigger);
     if (!active || (team && trackTeam && team!==trackTeam)) {
       tracks=[]; nextID=1; trackTeam=null; lastFrame=null;
     }
     if (!active || !frame) return;
     if (team) trackTeam=team;
     const basis=mapBasis(frame);
+    mapBasisForAim=basis?.mwmFull.slice(8,11);
     if (!basis) return;
+    const sampleFrame=source?.visFrame;
+    if(source?.visibility && sampleFrame && Date.now()-sampleFrame.t<230){
+      const prev=mapBasis(sampleFrame);
+      if(prev){
+        const hulls=clusters.filter(c=>c.hasHull).map(c=>({c,pos:mapPoint(basis.mwmFull,c.origin)}));
+        for(const d of sampleFrame.tankDraws){
+          if(d.seen==null || !d.mwm) continue;
+          const pos=mapPoint(prev.mwmFull,d.mwm);
+          let closest=null,dist=240;
+          for(const h of hulls){
+            const delta=Math.hypot(...pos.map((v,i)=>v-h.pos[i]));
+            if(delta<dist){dist=delta;closest=h.c;}
+          }
+          if(closest){
+            closest.seen=!!closest.seen || d.seen;
+            const bounds=d.localBounds;
+            if(d.seen && bounds && closest.size.every((v,i)=>Math.abs(bounds.max[i]-bounds.min[i]-v)<12)){
+              closest.hullSeen=true;closest.readAt=sampleFrame.t;
+            }
+          }
+        }
+      }
+    }
     const now=frame.t;
     tracks=tracks.filter(t=>now-t.time<15000);
     const candidates=clusters.slice(1).filter(c=>c.size);
@@ -425,23 +777,26 @@
     return null;
   }
   function scanDrops(now) {
-    if (!inBattle || !SETTINGS.drops) {
+    if (!inBattle || !dropsEnabled()) {
       if (dropLayer.childElementCount) dropLayer.replaceChildren();
       tracked=[];lastDropFrame=null;lastFloor=null;
       return;
     }
     const source=window.__tankFilter, game=source?.canvas;
     const frames=source?.v3?.frames || [];
-    const frame=frames.slice().reverse().find(f=>f.tankDraws?.some(d=>!d.fb && d.mwm));
+    const recent=frames.slice().reverse().filter(f=>Date.now()-f.t<=250);
+    let frame=recent.find(f=>f.tankDraws?.some(d=>!d.fb && d.mwm));
+    if(!frame && tracked.length) frame=recent.find(f=>mapBasis(f));
     if(!game || !frame || Date.now()-frame.t>250) {
-      dropLayer.replaceChildren(); return;
+      if(now-lastProjection>350) dropLayer.replaceChildren();
+      return;
     }
     if(frame===lastDropFrame) return;
     lastDropFrame=frame;
     const checkColor=now>=nextDropScan;
     if(checkColor) nextDropScan=now+100;
     const basis=mapBasis(frame);
-    const draws=frame.tankDraws.filter(d=>!d.fb && d.mwm && d.localBounds?.min && d.mvpFull);
+    const draws=(frame.tankDraws||[]).filter(d=>!d.fb && d.mwm && d.localBounds?.min && d.mvpFull);
     const chutes=[];
     let self=null, best=Infinity;
     for(const d of draws){
@@ -455,7 +810,11 @@
       if(score<best && score<1100){best=score;self=d;}
     }
     if(self && basis) lastFloor=mapPoint(basis.mwmFull,self.mwm)[2]+self.localBounds.min[2];
-    if(!self && !(basis && lastFloor!==null)){dropLayer.replaceChildren();return;}
+    if(!self && !(basis && lastFloor!==null)){
+      if(now-lastProjection>350) dropLayer.replaceChildren();
+      return;
+    }
+    lastProjection=now;
     const rect=game.getBoundingClientRect();
     // Use upright scenery for camera pitch. Parachutes sway and tanks tilt.
     const upright=basis?.mwmFull || (frame.draws||[]).find(t=>{
@@ -485,6 +844,8 @@
     }
     const result=[], used=new Set();
     let markup='';
+    // Match visible parachutes before less reliable crate-only candidates.
+    candidates.sort((a,b)=>Number(!!b.chute)-Number(!!a.chute));
     for(const {d,chute,offset} of candidates){
       const [x,y,z]=d.mwm, m=d.mvpFull;
       if(z>=-100) continue;
@@ -498,7 +859,7 @@
       const local=basis && mapPoint(basis.mwmFull,d.mwm);
       let prior=null, nearest=290;
       for(const t of tracked){
-        if(used.has(t) || now-t.last>1200) continue;
+        if(used.has(t) || now-t.last>DROP_GAP) continue;
         const dist=local && t.anchor ? Math.hypot(t.anchor[0]-local[0],t.anchor[1]-local[1])
                                     : Math.hypot(t.x-x,t.forward-forward);
         if(dist<nearest){nearest=dist;prior=t;}
@@ -521,7 +882,7 @@
     // A newly occluded box may disappear from a render pass. Only retain
     // map-anchored tracks, and reproject them using the current camera.
     for(const t of tracked){
-      if(t.anchor && !used.has(t) && now-t.last<1200 && (t.airborne || t.hits>=2)) result.push(t);
+      if(t.anchor && !used.has(t) && now-t.last<DROP_GAP && (t.airborne || t.hits>=2)) result.push(t);
     }
     for(const {x,forward,kind,hits,anchor,airborne,last,fx,fy} of result){
       if(hits<2 && !airborne) continue;
@@ -541,6 +902,7 @@
       }
       if(points.length!==4 || !points.flat().every(Number.isFinite)) continue;
       const label=hits<2?'DROP':kind;
+      if(!SETTINGS[label==='DROP'?'unknownDrop':label.toLowerCase()]) continue;
       const color=label==='GOLD'?'#ffcb38':label==='CRYSTAL'?'#40eaff':'#d0d6dd';
       const path=`M${points.join('L')}Z`;
       const cx=(points[0][0]+points[2][0])/2, top=Math.min(...points.map(p=>p[1]));
@@ -554,12 +916,15 @@
   function tick() {
     if (!root.isConnected) return;
     requestAnimationFrame(tick);
-    const settings = `${SETTINGS.radar}/${SETTINGS.wireframe}/${SETTINGS.drops}/${SETTINGS.ignoreTeammates}`;
+    const settings = revision;
     if (previousState !== UI.state) UI.lastState = performance.now();
     const active = !!UI.state?.inBattle && performance.now() - UI.lastState < 1500;
-    if(active===inBattle) scanDrops(performance.now());
-    else nextDropScan=0;
-    if (previousState === UI.state && previousSettings === settings && active === inBattle) return;
+    if(previousSettings!==settings) lastDropFrame=null;
+    if(active!==inBattle) nextDropScan=0;
+    const changed=active!==inBattle;
+    inBattle=active;
+    scanDrops(performance.now());
+    if (previousState === UI.state && previousSettings === settings && !changed) return;
     previousState = UI.state;
     previousSettings = settings;
     inBattle = active;

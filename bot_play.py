@@ -15,7 +15,7 @@ JS_STATE = r"""
   const canvas = S?.canvas;
   const W = canvas?.width || 1280, H = canvas?.height || 911;
   const cW = canvas?.clientWidth || W, cH = canvas?.clientHeight || H;
-  const text = document.body.innerText || '';
+  const text = document.body?.innerText || '';
   const ended = /ПОБЕД|ПОРАЖЕНИ|НИЧЬЯ|DRAW|VICTORY|DEFEAT/i.test(text);
   const inBattle = /FPS\s*:?\s*\d+/.test(text) && /Ping\s*:?\s*\d+/.test(text);
   function getTeamInfo() {
@@ -112,7 +112,7 @@ JS_STATE = r"""
     }
     const size=b?.max?.map((v,i)=>v-b.min[i]);
     const hull=size && size[0]>=250 && size[1]>=350 && size[2]>=95 && size[0]<=650 && size[1]<=850 && size[1]>size[0]*1.1;
-    draws.push({s,mwm:d.mwm,h:hullH(d.mwmFull),w,bounds:b,matrix:d.mvpFull,hull:!!hull});
+    draws.push({s,mwm:d.mwm,axis:d.mwmFull?.slice(4,7),h:hullH(d.mwmFull),w,bounds:b,matrix:d.mvpFull,hull:!!hull});
   }
   // Seed separate hulls first, then associate smaller parts with the closest hull.
   draws.sort((a,b)=>Number(b.hull)-Number(a.hull)||b.w-a.w);
@@ -197,10 +197,12 @@ JS_STATE = r"""
     for(let i=clusters.length-1;i>=0;i--) if(!clusters[i].hasHull) clusters.splice(i,1);
   }
   clusters.sort((a,b)=>a.selfScore-b.selfScore);
-  for(const c of clusters) c.th=teamHint(c,clusters[0]);
+  for(const c of clusters) c.th=c.observed=teamHint(c,clusters[0]);
   window.__tankiUI?.trackTanks?.(mainFrame,clusters,inBattle && !ended,team.myTeam);
   const rect = canvas ? (()=>{try{const r=canvas.getBoundingClientRect();return [r.left,r.top];}catch(e){return [0,0];}})() : [0,0];
-  return {W,H,cW,cH,rect,ended,inBattle,team,clusters:clusters.map(c=>({x:c.sx,y:c.sy,w:c.sw,mwm:c.mwm,n:c.n,h:dominantHeading(c.heads),th:c.th,track:c.track,visible:c.sn>0,boxes:wireBoxes(c)}))};
+  const uiReady = !!(window.__tankiUI?.installed && document.getElementById('tanki-ui-panel'));
+  const pulse=uiReady && window.__tankiUI.assist?.(clusters,W,H,inBattle && !ended && Date.now()-mainFrame?.t<150);
+  return {W,H,cW,cH,rect,ended,inBattle,team,uiReady,pulse,clusters:clusters.map(c=>({x:c.sx,y:c.sy,w:c.sw,mwm:c.mwm,n:c.n,h:dominantHeading(c.heads),th:c.th,track:c.track,seen:c.seen,visible:c.sn>0,boxes:wireBoxes(c)}))};
 })()
 """
 
@@ -218,6 +220,18 @@ JS_TEAM = r"""
   return window.__tankTeam||info;
 })()
 """
+
+def assist_pulse(c, key):
+    allowed = {'z': ('KeyZ',90,'z'), 'x': ('KeyX',88,'x'), 'space': ('Space',32,' ')}
+    if key not in allowed:
+        return
+    code, vk, text = allowed[key]
+    event = {'code':code, 'key':text, 'windowsVirtualKeyCode':vk}
+    try:
+        c.call('Input.dispatchKeyEvent', dict(event,type='keyDown'))
+        time.sleep(0.035)
+    finally:
+        c.call('Input.dispatchKeyEvent', dict(event,type='keyUp'))
 
 def send_key(c, k, down):
     if not CONTROL_ENABLED:
@@ -379,13 +393,13 @@ def main():
 
     def ensure_hook():
         try:
-            if c.eval("!!(window.__tankFilter && window.__tankFilter.v3)"):
+            if c.eval("window.__tankCapV===3 && !!window.__tankFilter?.v3"):
                 return True
             if not HOOK_BUNDLE:
                 return False
             c.eval(HOOK_BUNDLE)
             time.sleep(0.4)
-            ok = bool(c.eval("!!(window.__tankFilter && window.__tankFilter.v3)"))
+            ok = bool(c.eval("window.__tankCapV===3 && !!window.__tankFilter?.v3"))
             print('HOOK re-injected' if ok else 'HOOK re-inject failed', flush=True)
             return ok
         except Exception as e:
@@ -394,10 +408,15 @@ def main():
 
     ensure_hook()
 
+    map_script = None
     def inject_overlay():
         try:
             with open(os.path.join(BASE_DIR, 'overlay.js'), encoding='utf-8') as f:
                 c.eval(f.read())
+            if not c.eval("!!(window.__tankiUI?.installed && document.getElementById('tanki-ui-panel'))"):
+                return False
+            if map_script:
+                c.eval(map_script)
             print('OVERLAY injected', flush=True)
             return True
         except Exception as e:
@@ -494,7 +513,8 @@ def main():
             _bounds = [round(min(_xs), 1), round(min(_ys), 1), round(max(_xs), 1), round(max(_ys), 1)]
         else:
             _bounds = [-6000.0, -6000.0, 6000.0, 6000.0]
-        c.eval("window.__tankiUI && (window.__tankiUI.map = %s)" % json.dumps({'boxes': _boxes, 'bounds': _bounds}))
+        map_script = "window.__tankiUI && (window.__tankiUI.map = %s, true)" % json.dumps({'boxes': _boxes, 'bounds': _bounds})
+        c.eval(map_script)
         print('OVERLAY map', len(_boxes), flush=True)
     except Exception as e:
         print('OVERLAY map failed:', e, flush=True)
@@ -634,6 +654,10 @@ def main():
                 'x': round(mwm[0], 1), 'y': round(mwm[1], 1),
                 'sx': round(sxv, 1) if sxv is not None else None,
                 'boxes': e.get('boxes', []),
+                'seen': e.get('seen'),
+                # Both points are in the same camera space (100 game units per metre).
+                'rangeM': round(math.dist(mwm, me_obj['mwm']) / 100, 1)
+                          if me_obj and me_obj.get('mwm') else None,
                 'sy': round(syv, 1) if syv is not None else None,
                 'w': round(e.get('w') or 0, 1),
                 'th': e.get('th'),
@@ -665,13 +689,25 @@ def main():
         except Exception:
             pass
 
+    last_ui_retry = 0
+    failures = 0
     try:
         while time.time() < end:
             now = time.time()
             try:
                 st = c.eval(JS_STATE)
-            except Exception:
+                failures = 0
+            except Exception as ex:
+                failures += 1
+                if failures == 1:
+                    print('Browser state unavailable:', ex, flush=True)
+                if failures >= 5:
+                    print('Reconnecting to the game tab...', flush=True)
+                    break
                 time.sleep(0.3); continue
+            if st and not st.get('uiReady') and now-last_ui_retry >= 1:
+                last_ui_retry = now
+                inject_overlay()
             if not st or st.get('err'):
                 all_keys_up()
                 smooth_tx = smooth_ty = None
@@ -685,7 +721,7 @@ def main():
 
             # refresh team info by briefly holding TAB if unknown
             team = st.get('team') or {}
-            if not team.get('myTeam') and (now - last_team_refresh) > 10.0:
+            if st.get('inBattle') and not team.get('myTeam') and (now - last_team_refresh) > 10.0:
                 try:
                     c.call('Input.dispatchKeyEvent', {'type':'keyDown','key':'Tab','code':'Tab','windowsVirtualKeyCode':9})
                     time.sleep(0.25)
@@ -801,9 +837,12 @@ def main():
                     del enemy_memory[eid]
 
             if not CONTROL_ENABLED:
-                # Display-only. Unknown teams remain unclassified.
+                # Optional session controls never enable the driving code.
                 ui_publish('auto', None, None, None, me, clusters, None, 'esp', False)
-                time.sleep(0.03)
+                if st.get('pulse') and st.get('inBattle') and time.time()-now<0.12:
+                    assist_pulse(c, st['pulse'])
+                else:
+                    time.sleep(0.03)
                 continue
 
             visible_enemies = [e for e in enemies if e.get('visible') and e.get('x') is not None]
