@@ -3,13 +3,13 @@
  * Bridge with Python: window.__tankiUI.state <- bot writes tank positions & team tags.
  */
 (() => {
-  if (window.__tankiUI?.version===12 && document.getElementById('tanki-ui-panel')) return;
+  if (window.__tankiUI?.version===13 && document.getElementById('tanki-ui-panel')) return;
   window.__tankiUI?.dispose?.();
   document.getElementById('tanki-ui-root')?.remove();
   document.getElementById('tanki-ui-style')?.remove();
   const UI = window.__tankiUI = {
     installed: true,
-    version: 12,
+    version: 13,
     state: null,
     map: null,
     cmd: null,
@@ -236,7 +236,7 @@
     if(!start) return hide();
     let range=SETTINGS.distance*100, best=Infinity;
     for(const t of clusters.slice(1)){
-      if(!t.seen || !t.hasHull || !t.sn || t.th==='ally') continue;
+      if(!t.seen || !t.hasHull || !t.sn || t.th==='ally' || (SETTINGS.ignoreTeammates && t.th!=='enemy')) continue;
       const delta=t.origin.map((v,i)=>v-gun.mwm[i]);
       const along=delta.reduce((sum,v,i)=>sum+v*gun.axis[i],0);
       if(along<=max[1] || along>SETTINGS.distance*100) continue;
@@ -598,8 +598,7 @@
     const paths = ['', '', '', '', ''];
     const labels=document.createDocumentFragment();
     if ((SETTINGS.wireframe || SETTINGS.labels || lock!=null) && inBattle) {
-      for (const e of allTanks(UI.state)) {
-        if (SETTINGS.ignoreTeammates && e.th === 'ally') continue;
+      for (const e of visibleTanks(UI.state)) {
         const selected=lock!=null && e.id===lock && e.th==='enemy' && e.seen===true;
         if(SETTINGS.labels && e.boxes?.length){
           const points=e.boxes.flat();
@@ -763,7 +762,9 @@
   // Track in map coordinates so camera motion cannot reassign a nearby tank.
   // The renderer supplies no player IDs. Never draw a remembered position.
   let tracks=[], nextID=1, trackTeam=null, lastFrame=null, mapBasisForAim=null, aimBasis=null;
+  UI.classifiesTeams=true;
   UI.trackTanks = (frame, clusters, active, team) => {
+    for(const c of clusters) c.th=c.observed=team==='dm'?'enemy':null;
     const source=window.__tankFilter;
     if(source) source.visibility=active && (SETTINGS.visibility || assist.aim || assist.trigger);
     if (!active || (team && trackTeam && team!==trackTeam)) {
@@ -801,6 +802,35 @@
     const now=frame.t;
     tracks=tracks.filter(t=>now-t.time<15000);
     const candidates=clusters.slice(1).filter(c=>c.size);
+    const radar=source?.v3?.radar;
+    const sampleTime=radar?.at;
+    const validTeam=team==='blue' || team==='red';
+    const fresh=validTeam && sampleTime>0 && performance.now()-sampleTime<220;
+    // A single dot cannot identify two overlapping tanks. Use the current
+    // camera pitch to compare ground positions in native radar pixels.
+    const m=basis.mwmFull;
+    const me=clusters[0];
+    const anchored=me?.hasHull && me.sn && me.origin[2]<0 &&
+      Math.hypot(me.origin[0],me.origin[1]+300,me.origin[2]+850)<1100;
+    for(const c of candidates) {
+      if(!fresh || !anchored) break;
+      const [x,y,z]=c.origin.map((v,i)=>v-clusters[0].origin[i]);
+      const px=x*.0072, py=(z*m[9]-y*m[10])*.0072;
+      if(Math.hypot(px,py)>65) continue;
+      let allies=0,enemies=0;
+      for(const [u,v,color] of radar.dots){
+        const d=(u-px)**2+(v-py)**2;
+        if(color===team && d<=36) allies++;
+        if(color===(team==='red'?'blue':'red') && d<=16) enemies++;
+      }
+      const overlap=clusters.some(other=>{
+        if(other===c || !other.hasHull) return false;
+        const [dx,dy,dz]=other.origin.map((v,i)=>v-c.origin[i]);
+        return Math.hypot(dx,dz*m[9]-dy*m[10])*.0072<5;
+      });
+      if(allies>=4) c.th=c.observed='ally';
+      else if(allies<2 && enemies>=5 && !overlap) c.th=c.observed='enemy';
+    }
     const pairs=[];
     for(const c of candidates){
       c.pos=mapPoint(basis.mwmFull,c.origin);
@@ -820,24 +850,31 @@
     for(const c of candidates){
       let t=c.match;
       if(!t){
-        t={id:nextID++,size:c.size,pos:c.pos,time:now,velocity:[0,0,0],team:null};
+        t={id:nextID++,size:c.size,pos:c.pos,time:now,velocity:[0,0,0],allyUntil:0,hits:0};
         tracks.push(t);
       }
       const dt=(now-t.time)/1000;
       if(dt>.3) t.velocity=[0,0,0];
       else if(dt>.005) t.velocity=c.pos.map((v,i)=>.5*t.velocity[i]+.5*(v-t.pos[i])/dt);
       t.time=now; t.pos=c.pos;
-      // Missing radar dots do not erase a team. Require repeated contrary
-      // observations before changing it when two radar dots overlap.
-      if(c.th && lastFrame!==frame){
-        if(!t.team || c.th===t.team){
-          t.team=c.th;t.conflicts=0;
-        } else if(++t.conflicts>=3){
-          t.team=c.th;t.conflicts=0;
+      // Repeated animation frames can use the very same radar image.
+      // Count independent samples and never carry an enemy label across a gap.
+      if(team==='dm') c.th='enemy';
+      else if(c.th==='ally'){
+        t.allyUntil=now+1500;
+        t.hits=0;
+      } else if(c.th!=='enemy' || now<t.allyUntil){
+        t.hits=0;
+        c.th=null;
+      } else {
+        if(dt>.25 || sampleTime-t.sample>260) t.hits=0;
+        if(t.sample!==sampleTime){
+          t.sample=sampleTime;
+          t.hits=Math.min(2,(t.hits||0)+1);
         }
+        if(t.hits<2) c.th=null;
       }
       c.track=t.id;
-      c.th=t.team || c.th;
     }
     lastFrame=frame;
   };

@@ -53,8 +53,8 @@ After launching:
 3. The overlay appears automatically.
 4. Press `Right Shift` to hide or show the settings panel.
 5. Drag the panel by its title bar or the minimap by its `MINIMAP · DRAG` bar (positions are saved).
-6. Wireframes cover detected tanks at any distance. Red means enemy, gray means unidentified, and blue means ally. `IGNORE TEAMMATES` hides identified allies; the radar also hides unknowns when this is on. A gray outline may belong to a teammate.
-7. The overlay remembers a tank's team using hull dimensions and map position during the battle. Tracking is approximate. Tanks absent for 15 seconds lose their track; missing tanks are never drawn at stale positions.
+6. `IGNORE TEAMMATES` limits outlines, labels, and radar dots to confirmed enemies. With Visibility Check off, red means enemy, gray means unidentified, and blue means ally.
+7. Team battles require two independent matching radar samples. Overlapping dots, missing data, and recent ally readings suppress enemy identification. This can hide enemies, especially outside radar range. Tracking is approximate and expires after 15 seconds.
 8. The radar automatically hides in the menu/lobby and returns when a battle starts (your RADAR toggle is preserved).
 
 `launcher.py` auto-reconnects after each battle ends.

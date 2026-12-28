@@ -80,7 +80,7 @@ JS_STATE = r"""
       else {e++;enemy=Math.min(enemy,d);}
     }
     if(a>=4 && ally<=enemy+2) return 'ally';
-    if(e>=5 && enemy+2<ally) return 'enemy';
+    if(a<2 && e>=5 && enemy+2<ally) return 'enemy';
     return null;
   }
   function toScreen(mvp){ if(!mvp) return null; const [x,y,z,w]=mvp; if(!w||w<=1e-6) return null; const nx=x/w, ny=y/w; if(nx<-1.6||nx>1.6||ny<-1.6||ny>1.6) return null; return [(nx*0.5+0.5)*W,(1-(ny*0.5+0.5))*H,w]; }
@@ -197,7 +197,8 @@ JS_STATE = r"""
     for(let i=clusters.length-1;i>=0;i--) if(!clusters[i].hasHull) clusters.splice(i,1);
   }
   clusters.sort((a,b)=>a.selfScore-b.selfScore);
-  for(const c of clusters) c.th=c.observed=teamHint(c,clusters[0]);
+  if(!window.__tankiUI?.classifiesTeams)
+    for(const c of clusters) c.th=c.observed=teamHint(c,clusters[0]);
   window.__tankiUI?.trackTanks?.(mainFrame,clusters,inBattle && !ended,team.myTeam);
   const rect = canvas ? (()=>{try{const r=canvas.getBoundingClientRect();return [r.left,r.top];}catch(e){return [0,0];}})() : [0,0];
   const uiReady = !!(window.__tankiUI?.installed && document.getElementById('tanki-ui-panel'));
