@@ -3,13 +3,13 @@
  * Bridge with Python: window.__tankiUI.state <- bot writes tank positions & team tags.
  */
 (() => {
-  if (window.__tankiUI?.version===13 && document.getElementById('tanki-ui-panel')) return;
+  if (window.__tankiUI?.version===15 && document.getElementById('tanki-ui-panel')) return;
   window.__tankiUI?.dispose?.();
   document.getElementById('tanki-ui-root')?.remove();
   document.getElementById('tanki-ui-style')?.remove();
   const UI = window.__tankiUI = {
     installed: true,
-    version: 13,
+    version: 15,
     state: null,
     map: null,
     cmd: null,
@@ -18,7 +18,7 @@
 
   const SETTINGS_KEY = 'supremetanki-settings';
   const SETTINGS = { radar: true, wireframe: true, labels: true, ignoreTeammates: true,
-    visibility:true, crosshair:true, crystal: true, gold: true, unknownDrop: true, size: 220, opacity: 100,
+    visibility:true, crosshair:true, arrows:true, crystal: true, gold: true, unknownDrop: true, size: 220, opacity: 100,
     fov:40, distance:65, railgun:false, cone:12 };
   const limits = {size:[120,400], opacity:[20,100],fov:[5,150],distance:[5,150],cone:[1,60]};
   const dropsEnabled = () => SETTINGS.crystal || SETTINGS.gold || SETTINGS.unknownDrop;
@@ -117,6 +117,7 @@
       <path id="tu-ally-wire" stroke="#509aff"/>
       <path id="tu-unknown-wire" stroke="#c3c8cf"/>
       <path id="tu-target-wire" stroke="#ffe72c"/>
+      <path id="tu-directions" fill="#ff4848" stroke="#300609" stroke-width="2"/>
       <g id="tu-labels" text-anchor="middle" font-size="12" font-weight="700" stroke="#0b090c" stroke-width="3" paint-order="stroke"></g>
       <g id="tu-drops" stroke-width="2" stroke-linejoin="round"></g>
     </svg>
@@ -164,6 +165,7 @@
       </div>
       <div class="tu-page" id="tu-map" hidden>
         <button class="tu-toggle" data-setting="radar"><span>RADAR</span><span class="tu-val"></span></button>
+        <button class="tu-toggle" data-setting="arrows"><span>OFF-SCREEN ENEMIES</span><span class="tu-val"></span></button>
         <label>Size<input type="range" min="120" max="400" step="10" data-range="size"><output></output></label>
         <label>Opacity<input type="range" min="20" max="100" step="5" data-range="opacity"><output></output></label>
         <button id="tu-reset">Reset radar position</button>
@@ -286,7 +288,7 @@
       input.nextElementSibling.textContent=input.value+({size:' px',opacity:'%',fov:'°',cone:'°',distance:' m'})[key];
     });
     updateRadarVisibility();fit(mapWrap);
-    $('tanki-ui-wire').style.display = SETTINGS.railgun || SETTINGS.wireframe || SETTINGS.labels || dropsEnabled() || assist.aim || assist.trigger ? '' : 'none';
+    $('tanki-ui-wire').style.display = SETTINGS.arrows || SETTINGS.railgun || SETTINGS.wireframe || SETTINGS.labels || dropsEnabled() || assist.aim || assist.trigger ? '' : 'none';
     if(!SETTINGS.railgun) $('tu-rail-cone').removeAttribute('d');
     if(!SETTINGS.crosshair) $('tu-crosshair').style.display='none';
     fit(panel);
@@ -502,6 +504,52 @@
     return allTanks(st).filter(e => !SETTINGS.ignoreTeammates || e.th === 'enemy');
   }
 
+  // Read solid diamond centers independently of the camera's tank draw list.
+  // Thin crosses and chevrons do not have a filled 5x5 core.
+  let contacts=[], radarSample=null, contactTeam=null;
+  function updateContacts(active,team,radar){
+    if(!active || !radar?.dots?.length || performance.now()-radar.at>300 ||
+       !['blue','red','dm'].includes(team)){
+      contacts=[];radarSample=null;return;
+    }
+    if(radarSample===radar.at && contactTeam===team) return;
+    radarSample=radar.at;contactTeam=team;
+    const pixels=new Uint8Array(136*136), peaks=[];
+    for(const [x,y,color] of radar.dots)
+      pixels[(y+67.5)*136+x+67.5]=color==='red'?1:2;
+    for(const [x,y,color] of radar.dots){
+      if(Math.abs(x)>63 || Math.abs(y)>63 || x*x+y*y<10) continue;
+      const index=(y+67.5)*136+x+67.5, value=pixels[index];
+      let core=0,area=0;
+      for(let j=-4;j<=4;j++) for(let i=-4;i<=4;i++){
+        if(pixels[index+j*136+i]!==value) continue;
+        area++;
+        if(Math.abs(i)<=2 && Math.abs(j)<=2) core++;
+      }
+      if(core>=22 && area>=43) peaks.push({x,y,area,th:color===team?'ally':'enemy'});
+    }
+    contacts=[];
+    for(const p of peaks.sort((a,b)=>b.area-a.area)){
+      if(!contacts.some(q=>Math.hypot(q.x-p.x,q.y-p.y)<8)) contacts.push(p);
+    }
+  }
+
+  function drawDirections(){
+    let path='';
+    if(inBattle && SETTINGS.arrows){
+      const w=innerWidth/2,h=innerHeight/2;
+      const halfFov=aimBasis ? Math.atan2(1,Math.hypot(aimBasis.mvpFull[0],aimBasis.mvpFull[4],aimBasis.mvpFull[8])) : Math.PI/4;
+      for(const p of contacts){
+        if(p.th!=='enemy' || Math.abs(Math.atan2(p.x,-p.y))<halfFov) continue;
+        const r=Math.hypot(p.x,p.y), dx=p.x/r,dy=p.y/r;
+        const distance=Math.min((w-30)/Math.abs(dx),(h-36)/Math.abs(dy));
+        const x=w+distance*dx,y=h+distance*dy;
+        path+=`M${x+12*dx},${y+12*dy}L${x-9*dx-8*dy},${y-9*dy+8*dx}L${x-5*dx},${y-5*dy}L${x-9*dx+8*dy},${y-9*dy-8*dx}Z`;
+      }
+    }
+    $('tu-directions').setAttribute('d',path);
+  }
+
   function getBounds() {
     if (UI.map && UI.map.bounds && UI.map.bounds.length === 4) return UI.map.bounds;
     const pts = [];
@@ -540,6 +588,21 @@
       ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
     }
 
+    if (contacts.length || ['blue','red','dm'].includes(trackTeam)) {
+      // Native radar is oriented to the view. Keep the player at center.
+      ctx.strokeStyle='rgba(255,205,205,.24)';
+      for(const radius of [W/6,W/3,W*.47]){
+        ctx.beginPath();ctx.arc(W/2,H/2,radius,0,2*Math.PI);ctx.stroke();
+      }
+      for(const p of contacts){
+        if(SETTINGS.ignoreTeammates && p.th==='ally') continue;
+        ctx.fillStyle=p.th==='enemy'?'#ff4343':'#579fff';
+        ctx.beginPath();ctx.arc(W/2+p.x*W/144,H/2+p.y*H/144,8,0,2*Math.PI);ctx.fill();
+      }
+      ctx.fillStyle='white';ctx.beginPath();ctx.moveTo(W/2,H/2-16);
+      ctx.lineTo(W/2-10,H/2+11);ctx.lineTo(W/2+10,H/2+11);ctx.fill();
+      return;
+    }
     if (UI.map && UI.map.boxes) {
       ctx.fillStyle = 'rgba(130,150,170,.22)';
       ctx.strokeStyle = 'rgba(170,190,210,.42)';
@@ -763,9 +826,11 @@
   // The renderer supplies no player IDs. Never draw a remembered position.
   let tracks=[], nextID=1, trackTeam=null, lastFrame=null, mapBasisForAim=null, aimBasis=null;
   UI.classifiesTeams=true;
+  UI.radarView=frame=>mapBasis(frame)?.mwmFull;
   UI.trackTanks = (frame, clusters, active, team) => {
     for(const c of clusters) c.th=c.observed=team==='dm'?'enemy':null;
     const source=window.__tankFilter;
+    updateContacts(active,team,source?.v3?.radar);
     if(source) source.visibility=active && (SETTINGS.visibility || assist.aim || assist.trigger);
     if (!active || (team && trackTeam && team!==trackTeam)) {
       tracks=[]; nextID=1; trackTeam=null; lastFrame=null;
@@ -806,34 +871,38 @@
     const sampleTime=radar?.at;
     const validTeam=team==='blue' || team==='red';
     const fresh=validTeam && sampleTime>0 && performance.now()-sampleTime<220;
-    // A single dot cannot identify two overlapping tanks. Use the current
-    // camera pitch to compare ground positions in native radar pixels.
+    // Match in the orientation of the sampled HUD, even if the turret
+    // has since rotated. Only solid radar icons are team evidence.
     const m=basis.mwmFull;
+    const view=radar?.view || m;
     const me=clusters[0];
     const anchored=me?.hasHull && me.sn && me.origin[2]<0 &&
       Math.hypot(me.origin[0],me.origin[1]+300,me.origin[2]+850)<1100;
+    const mePos=anchored && mapPoint(m,me.origin);
+    for(const c of candidates) {
+      c.pos=mapPoint(m,c.origin);
+      if(!anchored) continue;
+      const x=c.pos[0]-mePos[0],y=c.pos[1]-mePos[1];
+      c.rx=(x*view[0]+y*view[4])*.0072;
+      c.ry=(x*(view[2]*view[9]-view[1]*view[10])+y*(view[6]*view[9]-view[5]*view[10]))*.0072;
+    }
     for(const c of candidates) {
       if(!fresh || !anchored) break;
-      const [x,y,z]=c.origin.map((v,i)=>v-clusters[0].origin[i]);
-      const px=x*.0072, py=(z*m[9]-y*m[10])*.0072;
+      const px=c.rx,py=c.ry;
       if(Math.hypot(px,py)>65) continue;
-      let allies=0,enemies=0;
-      for(const [u,v,color] of radar.dots){
-        const d=(u-px)**2+(v-py)**2;
-        if(color===team && d<=36) allies++;
-        if(color===(team==='red'?'blue':'red') && d<=16) enemies++;
+      let ally=Infinity,enemy=Infinity;
+      for(const dot of contacts){
+        const d=Math.hypot(dot.x-px,dot.y-py);
+        if(dot.th==='ally') ally=Math.min(ally,d);
+        else enemy=Math.min(enemy,d);
       }
-      const overlap=clusters.some(other=>{
-        if(other===c || !other.hasHull) return false;
-        const [dx,dy,dz]=other.origin.map((v,i)=>v-c.origin[i]);
-        return Math.hypot(dx,dz*m[9]-dy*m[10])*.0072<5;
-      });
-      if(allies>=4) c.th=c.observed='ally';
-      else if(allies<2 && enemies>=5 && !overlap) c.th=c.observed='enemy';
+      const overlap=candidates.some(o=>o!==c && Math.hypot(o.rx-px,o.ry-py)<4);
+      c.ambiguous=overlap || ally<5;
+      if(ally<4.5 && ally+1<enemy) c.th=c.observed='ally';
+      else if(enemy<5 && enemy+2<ally && !overlap) c.th=c.observed='enemy';
     }
     const pairs=[];
     for(const c of candidates){
-      c.pos=mapPoint(basis.mwmFull,c.origin);
       for(const t of tracks){
         if(c.size.some((v,i)=>Math.abs(v-t.size[i])>12)) continue;
         const dt=Math.max(0,(now-t.time)/1000);
@@ -858,21 +927,28 @@
       else if(dt>.005) t.velocity=c.pos.map((v,i)=>.5*t.velocity[i]+.5*(v-t.pos[i])/dt);
       t.time=now; t.pos=c.pos;
       // Repeated animation frames can use the very same radar image.
-      // Count independent samples and never carry an enemy label across a gap.
+      // A short display-only grace period bridges camera motion. The input
+      // checks still require a current enemy observation.
       if(team==='dm') c.th='enemy';
       else if(c.th==='ally'){
         t.allyUntil=now+1500;
+        t.confirmedUntil=0;
         t.hits=0;
-      } else if(c.th!=='enemy' || now<t.allyUntil){
+      } else if(now<t.allyUntil || !validTeam || !anchored){
+        t.confirmedUntil=0;
         t.hits=0;
         c.th=null;
+      } else if(c.th!=='enemy'){
+        if(dt<.35 && now<t.confirmedUntil && (!c.ambiguous || now-t.lastEnemy<650)) c.th='enemy';
+        else {t.hits=0;t.confirmedUntil=0;}
       } else {
-        if(dt>.25 || sampleTime-t.sample>260) t.hits=0;
+        if(dt>.35 || (sampleTime-t.sample>260 && !(now<t.confirmedUntil))) t.hits=0;
         if(t.sample!==sampleTime){
           t.sample=sampleTime;
           t.hits=Math.min(2,(t.hits||0)+1);
         }
         if(t.hits<2) c.th=null;
+        else {t.lastEnemy=now;t.confirmedUntil=now+3500;}
       }
       c.track=t.id;
     }
@@ -1059,6 +1135,7 @@
     if(!active) $('tu-crosshair').style.display='none';
     updateRadarVisibility();
     updatePanel();
+    drawDirections();
     draw();
     updateWireframe();
   }

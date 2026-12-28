@@ -54,8 +54,9 @@ After launching:
 4. Press `Right Shift` to hide or show the settings panel.
 5. Drag the panel by its title bar or the minimap by its `MINIMAP · DRAG` bar (positions are saved).
 6. `IGNORE TEAMMATES` limits outlines, labels, and radar dots to confirmed enemies. With Visibility Check off, red means enemy, gray means unidentified, and blue means ally.
-7. Team battles require two independent matching radar samples. Overlapping dots, missing data, and recent ally readings suppress enemy identification. This can hide enemies, especially outside radar range. Tracking is approximate and expires after 15 seconds.
-8. The radar automatically hides in the menu/lobby and returns when a battle starts (your RADAR toggle is preserved).
+7. Team battles require two independent matching radar samples. The filter uses solid radar icon centers and the camera direction at sampling time. An enemy outline can survive a radar gap for up to 3.5 seconds while the same tank is still rendered, or 0.65 seconds when dots overlap. A clear ally reading removes the outline immediately. These display estimates cannot authorize aiming or firing. Tracking is approximate and expires after 15 seconds.
+8. **Radar → Off-screen Enemies** shows red direction arrows for enemy contacts outside the camera view. Radar reads the game's solid contact icons in all directions, including behind you. Edge arrows and radar dots do not control aiming. No current position is available for a tank missing from both the radar and rendered scene.
+9. The radar automatically hides in the menu/lobby and returns when a battle starts (your RADAR toggle is preserved).
 
 `launcher.py` auto-reconnects after each battle ends.
 

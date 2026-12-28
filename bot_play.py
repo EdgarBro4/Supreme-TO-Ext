@@ -33,12 +33,13 @@ JS_STATE = r"""
   const team = getTeamInfo();
   if (!V) return {err:'no v3', ended, inBattle, W,H,cW,cH, team};
   // Sample only the native radar before WebGL discards the rendered frame.
-  // The HUD is centered in a 16:9 safe area on wide displays.
-  const hudScale=Math.min(cW*9/16,cH)/932;
-  const radarX=cW/2-(932*8/9-85)*hudScale, radarY=151*hudScale;
+  // The radar keeps scaling with height below 16:9. Only wide viewports
+  // add a horizontal inset; a narrow viewport never has a negative inset.
+  const hudScale=cH/932;
+  const radarX=Math.max(0,(cW-cH*16/9)/2)+85*hudScale, radarY=151*hudScale;
   const radar=V.radar ??= {pending:false,at:0,dots:[]};
   if (radar.width!==W || radar.height!==H || !inBattle) {
-    radar.width=W; radar.height=H; radar.at=0; radar.dots=[];
+    radar.width=W; radar.height=H; radar.at=0; radar.dots=[]; radar.view=null;
   }
   if (canvas && inBattle && !radar.pending && performance.now()-radar.at>75) {
     radar.pending=true;
@@ -62,6 +63,8 @@ JS_STATE = r"""
           if(x*x+y*y<=68*68) dots.push([x,y,blue?'blue':'red']);
         }
         radar.dots=dots;
+        const view=V.frames.slice().reverse().find(f=>f.tankDraws?.some(d=>!d.fb && d.mwm));
+        radar.view=view && window.__tankiUI?.radarView?.(view);
       } catch { radar.dots=[]; }
       finally { radar.pending=false; radar.at=performance.now(); }
     });
